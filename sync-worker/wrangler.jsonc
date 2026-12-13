@@ -10,14 +10,8 @@
 		{
 			"binding": "DB",
 			"database_name": "planner",
-			// filled in by `wrangler d1 create planner` (see README)
 			"database_id": "9f9efee2-90d9-4af0-91eb-b8b06698d1ef",
 			"migrations_dir": "migrations"
-		},
-		{
-			"binding": "planner",
-			"database_name": "planner",
-			"database_id": "9f9efee2-90d9-4af0-91eb-b8b06698d1ef"
 		}
 	],
 	// every minute: send due reminders as Web Push (spec/sync-protocol.md)
