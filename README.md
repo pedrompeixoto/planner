@@ -32,7 +32,8 @@ All six phases of [PLAN.md](PLAN.md) are implemented and tested locally. The syn
 | Android core (JVM) | `cd android && ./gradlew :app:testDebugUnitTest` | 17 tests incl. all shared recurrence cases |
 
 Measured on the web with 5,000 tasks + 600 agenda items: `j`/`k` ≈ 0.3 ms per key, toggle/reorder
-2–6 ms including layout, boot 52 ms.
+2–6 ms including layout, boot 52 ms. Android release build on an emulator with software rendering:
+cold start ≈ 550 ms, 46 MB PSS (a real phone will be faster).
 
 ## Develop
 

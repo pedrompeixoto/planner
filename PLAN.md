@@ -1,6 +1,6 @@
 # Implementation plan
 
-Status: **phases 1–5 implemented** and tested locally (see README → Status). Phase 6 in progress.
+Status: **all phases implemented** and tested locally (see README → Status).
 The worker is not deployed yet. Where the build differs from this plan, it's noted under
 "Changes during implementation" at the end.
 Details live in `spec/`: [data model](spec/data-model.md), [sync protocol](spec/sync-protocol.md),
