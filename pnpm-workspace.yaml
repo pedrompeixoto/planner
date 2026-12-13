@@ -2,3 +2,6 @@ packages:
   - shared
   - sync-worker
   - web
+allowBuilds:
+  esbuild: true
+  workerd: true
