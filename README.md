@@ -68,7 +68,9 @@ adb reverse tcp:8787 tcp:8787   # then use http://127.0.0.1:8787 as the server U
    npx wrangler login
    npx wrangler d1 create planner          # paste the printed database_id into wrangler.jsonc
    pnpm migrate:remote
-   openssl rand -base64 32 | npx wrangler secret put SYNC_TOKEN   # keep a copy for your devices
+   TOKEN=$(openssl rand -hex 32) && echo "$TOKEN" && echo "$TOKEN" | npx wrangler secret put SYNC_TOKEN
+   # ↑ prints the token: save it, every device needs it (Cloudflare can't show it again;
+   #   re-run to replace it)
    node scripts/vapid.mjs                  # optional, for web push: then `wrangler secret put` both values
    pnpm deploy
    ```

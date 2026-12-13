@@ -1,23 +1,34 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "planner-sync",
-  "main": "src/index.ts",
-  "compatibility_date": "2026-12-01",
-  "observability": { "enabled": true },
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "planner",
-      // filled in by `wrangler d1 create planner` (see README)
-      "database_id": "00000000-0000-0000-0000-000000000000",
-      "migrations_dir": "migrations"
-    }
-  ],
-  // every minute: send due reminders as Web Push (spec/sync-protocol.md)
-  "triggers": { "crons": ["* * * * *"] },
-  "vars": {
-    // contact the push services may use; set your own mailto: or https: URL
-    "VAPID_SUBJECT": "mailto:planner@example.invalid"
-  }
-  // Secrets (wrangler secret put): SYNC_TOKEN, VAPID_PUBLIC_KEY, VAPID_PRIVATE_JWK
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "planner-sync",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-01",
+	"observability": {
+		"enabled": true
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "planner",
+			// filled in by `wrangler d1 create planner` (see README)
+			"database_id": "9f9efee2-90d9-4af0-91eb-b8b06698d1ef",
+			"migrations_dir": "migrations"
+		},
+		{
+			"binding": "planner",
+			"database_name": "planner",
+			"database_id": "9f9efee2-90d9-4af0-91eb-b8b06698d1ef"
+		}
+	],
+	// every minute: send due reminders as Web Push (spec/sync-protocol.md)
+	"triggers": {
+		"crons": [
+			"* * * * *"
+		]
+	},
+	"vars": {
+		// contact the push services may use; set your own mailto: or https: URL
+		"VAPID_SUBJECT": "mailto:planner@example.invalid"
+	}
+	// Secrets (wrangler secret put): SYNC_TOKEN, VAPID_PUBLIC_KEY, VAPID_PRIVATE_JWK
 }
