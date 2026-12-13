@@ -3,7 +3,9 @@
 
 import {
   addDays,
+  compareKeys,
   dayView,
+  instancesBetween,
   fromMinutes,
   keyBetween,
   toMinutes,
@@ -29,6 +31,8 @@ import {
   toggleInst,
   toggleRollover,
 } from './agenda-actions'
+import { matchesWords, queryWords } from '../domain/match'
+import { formatShortDate } from './format'
 import type { ListApi } from './list'
 import { flash, setDetails, setEditor } from './state'
 
@@ -46,7 +50,21 @@ export interface Draft {
   before: string | null
 }
 
-export function createDayModel(date: Accessor<LocalDate>) {
+/** How far `/` `n` `N` look on the Agenda before giving up. */
+export const SEARCH_DAYS = 366
+
+/** Order of entries within a day, as the day view lists them: timed by start, then day tasks. */
+function dayOrder(a: Instance, b: Instance): number {
+  if (a.start && b.start) return a.start < b.start ? -1 : a.start > b.start ? 1 : 0
+  if (a.start || b.start) return a.start ? -1 : 1
+  return compareKeys(a.item.sortKey, b.item.sortKey)
+}
+
+/**
+ * `setDate` given (Agenda): search continues into later / earlier days.
+ * Without it (Today): search stays on the day.
+ */
+export function createDayModel(date: Accessor<LocalDate>, setDate?: (d: LocalDate) => void) {
   const view = createMemo<DayView>(() => dayView(date(), today(), data.agenda(), data.occurrences()))
   const entries = createMemo<Entry[]>(() => {
     const v = view()
@@ -181,8 +199,33 @@ export function createDayModel(date: Accessor<LocalDate>) {
     if ((next === 'grid' && gridCount() > 0) || (next === 'tasks' && entries().length > gridCount())) setCursor(i)
   }
 
+  /** `/` `n` `N`: rest of this day first, then day by day up to SEARCH_DAYS away. */
+  function searchAll(query: string, dir: 1 | -1): number | null {
+    const words = queryWords(query)
+    if (!words.length) return null
+    const hit = (i: Instance) => matchesWords(words, i.title, i.notes)
+    const es = entries()
+    for (let i = cursor() + dir; i >= 0 && i < es.length; i += dir) if (hit(es[i]!.inst)) return i
+    if (!setDate) return null
+    const d0 = date()
+    const from = dir === 1 ? addDays(d0, 1) : addDays(d0, -SEARCH_DAYS)
+    const to = dir === 1 ? addDays(d0, SEARCH_DAYS) : addDays(d0, -1)
+    const found = instancesBetween(data.agenda(), data.occurrences(), from, to)
+      .filter((i) => !i.cancelled && hit(i))
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : dayOrder(a, b)))
+    const pick = dir === 1 ? found[0] : found[found.length - 1]
+    if (!pick) return null
+    setDate(pick.date)
+    focusKey(pick.key)
+    flash(`${formatShortDate(pick.date)} · ${pick.title}`)
+    const i = entries().findIndex((e) => e.inst.key === pick.key)
+    return i >= 0 ? i : null
+  }
+
   const api: ListApi = {
     len: () => entries().length,
+    searchAll,
+    searchScope: setDate ? ' (±1 year)' : '',
     cursor,
     setCursor,
     titleAt: (i) => entries()[i]?.inst.title ?? '',

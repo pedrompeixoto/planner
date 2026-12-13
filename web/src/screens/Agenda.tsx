@@ -26,7 +26,7 @@ setInterval(tickNow, 30_000)
 export { nowMin }
 
 export function Agenda() {
-  const model = createDayModel(agendaDate)
+  const model = createDayModel(agendaDate, setAgendaDate)
   const go = (n: number) => setAgendaDate(addDays(agendaDate(), n))
 
   useScreenKeys('agenda', model.api, [

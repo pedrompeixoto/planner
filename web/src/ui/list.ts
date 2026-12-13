@@ -11,6 +11,8 @@ export interface ListApi {
   pageSize?(): number
   /** searches beyond the visible rows (Todo: folded tasks); returns the new cursor */
   searchAll?(query: string, dir: 1 | -1): number | null
+  /** appended to "Not found: …" (Agenda: how far it looked) */
+  searchScope?: string
   toggle?(count: number): void
   openBelow?(): void
   openAbove?(): void

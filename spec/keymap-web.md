@@ -35,7 +35,7 @@ through a lookup table: no async work between a key and the visible result.
 | `dd` | Delete (tombstone) |
 | `u` `Ctrl-r` | Undo / redo (session history) |
 | `J` `K` | Move item down / up |
-| `/` `n` `N` | Search, next match, previous match |
+| `/` `n` `N` | Search titles and notes (any case, accents ignored, every word), next match, previous match. Todo also finds tasks inside folded goals. Agenda: the rest of the day first, then later days (`N`: earlier days) up to a year away; it opens that day and the status line shows `Tue 15 Dec · Dentist`. Nothing within a year: `Not found: dentist (±1 year)`. Today stays on today. |
 | `:` | Command line |
 | `?` | Key cheatsheet overlay |
 

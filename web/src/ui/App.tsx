@@ -34,7 +34,7 @@ function search(query: string, dir: 1 | -1) {
   const api = currentList()
   if (!api || !query) return
   const i = api.searchAll ? api.searchAll(query, dir) : findIn(api, query, dir)
-  if (i === null) flash(`Not found: ${query}`, true)
+  if (i === null) flash(`Not found: ${query}${api.searchScope ?? ''}`, true)
   else api.setCursor(i)
 }
 
