@@ -12,6 +12,12 @@
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
-  ]
-  // Secrets (wrangler secret put): SYNC_TOKEN
+  ],
+  // every minute: send due reminders as Web Push (spec/sync-protocol.md)
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    // contact the push services may use; set your own mailto: or https: URL
+    "VAPID_SUBJECT": "mailto:planner@example.invalid"
+  }
+  // Secrets (wrangler secret put): SYNC_TOKEN, VAPID_PUBLIC_KEY, VAPID_PRIVATE_JWK
 }
