@@ -151,7 +151,7 @@ fun TodoScreen(app: AppState) {
             }
         }
         val cur = snap.tasks[id] ?: return
-        app.repo.commit(listOf(cur.copy(parentId = parentId, sortKey = sortKey)), "moved")
+        app.commit(listOf(cur.copy(parentId = parentId, sortKey = sortKey)), "moved")
     }
 
     // auto-scroll while dragging near the top or bottom edge

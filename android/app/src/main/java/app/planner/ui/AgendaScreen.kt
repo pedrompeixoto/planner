@@ -127,7 +127,7 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
                 if (tg != from) {
                     val key = reorderedKey(day.dayTasks, from, tg)
                     // order is per series for repeating tasks
-                    app.repo.state.value.agenda[inst.item.id]?.let { app.repo.commit(listOf(it.copy(sortKey = key)), "reordered") }
+                    app.repo.state.value.agenda[inst.item.id]?.let { app.commit(listOf(it.copy(sortKey = key)), "reordered") }
                 }
             }
         }

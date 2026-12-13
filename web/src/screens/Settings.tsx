@@ -2,7 +2,7 @@ import { createSignal, Show } from 'solid-js'
 import { store, sync } from '../core/app'
 import { notifyOn, serverUrl, setServerUrl, setSyncToken, syncToken } from '../core/local'
 import { setSetting, setting } from '../core/settings'
-import { exportJson, importJson } from '../ui/backup'
+import { daysSinceExport, exportJson, importJson } from '../ui/backup'
 import { runCommand } from '../ui/commands'
 import { useScreenKeys } from '../ui/list'
 import { flash } from '../ui/state'
@@ -104,6 +104,10 @@ export function Settings() {
             Import JSON
           </button>
         </div>
+        <p class="muted small">
+          {daysSinceExport() === null ? 'No export from this browser yet.'
+            : daysSinceExport() === 0 ? 'Last export: today.' : `Last export: ${daysSinceExport()} days ago.`}
+        </p>
       </section>
     </div>
   )

@@ -45,6 +45,9 @@ interface Task extends Envelope {
 - Goal progress = done children ÷ all non-deleted children (direct children only).
 - Completing a goal does not auto-complete children, and vice versa.
 - Deleting a task tombstones its whole subtree.
+- A completed task stays visible in the list until the end of the day it was completed
+  (`completedAt` ≥ start of today), then only shows in the archive view (`:archive` on web,
+  "Show completed" on Android).
 
 ## AgendaItem — hour grid entries and day tasks
 
@@ -144,14 +147,18 @@ Every edit, drag or delete on an occurrence asks for the scope:
 |---|---|
 | **This event** | Writes or updates its `Occurrence` |
 | **This and following** | Ends the series the day before (`until`) and creates a new series from this date with the change |
-| **All events** | Updates the series; occurrence overrides of the changed fields are kept |
+| **All events** | Updates the series; other occurrences keep their overrides, the edited occurrence drops its overrides of the changed fields (so the edit shows on it) |
 
 Completing an occurrence is always "this event" and doesn't ask.
+A single occurrence can't switch between timed and day task ("this event" with a time change
+from or to `null` is refused); use "following" or "all".
 
 ### Recurring day tasks: rollover and overdue
 
 Only the **most recent** missed occurrence carries over or shows as overdue; older missed ones
 count as skipped. Missing a daily task for a week leaves one item on Today, not seven.
+If the series also has an occurrence **today**, that one stands in for the missed ones: nothing
+is carried over or overdue for that series.
 
 ### Recurring events vs habits
 

@@ -3,6 +3,7 @@
 import { isEnvelope, RECORD_TYPES, type AnyRecord } from '@planner/shared'
 import { store } from '../core/app'
 import { today } from '../core/clock'
+import { backupHinted, lastExport, setBackupHinted, setLastExport } from '../core/local'
 import { flash } from './state'
 
 export function exportJson() {
@@ -14,7 +15,29 @@ export function exportJson() {
   a.download = `planner-${today()}.json`
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  setLastExport(today())
   flash(`Exported ${records.length} records`)
+}
+
+/** Days since the last export, or null if never. */
+export function daysSinceExport(): number | null {
+  const last = lastExport()
+  if (!last) return null
+  return Math.round((Date.parse(today()) - Date.parse(last)) / 86_400_000)
+}
+
+/** At most once a day: suggest :export after 30 days, or never exported with 50+ records. */
+export function backupHint() {
+  if (backupHinted() === today()) return
+  let n = 0
+  for (const t of RECORD_TYPES) for (const r of store.map(t).values()) if (!r.deleted) n++
+  const days = daysSinceExport()
+  const text =
+    days === null ? (n >= 50 ? 'No backup yet — :export saves a JSON copy' : null)
+    : days >= 30 ? `Last backup ${days} days ago — :export saves a fresh one` : null
+  if (!text) return
+  setBackupHinted(today())
+  flash(text)
 }
 
 export function importJson() {

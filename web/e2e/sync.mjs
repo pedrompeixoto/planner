@@ -10,6 +10,18 @@ const check = (name, ok, extra = '') => {
   if (!ok) failed++
 }
 
+/** Re-syncs `page` until `read()` satisfies `ok` (up to ~3 s): a sync that was already in
+ *  flight when `:sync` ran may not have pulled the other device's latest change yet. */
+async function eventually(page, read, ok) {
+  let v = await read()
+  for (let i = 0; i < 10 && !ok(v); i++) {
+    await syncNow(page)
+    await page.waitForTimeout(300)
+    v = await read()
+  }
+  return v
+}
+
 async function device() {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } })
   const page = await ctx.newPage()
@@ -67,9 +79,10 @@ await a.page.keyboard.press('x')
 await syncNow(b.page)
 await syncNow(a.page)
 await syncNow(b.page)
-await a.page.waitForTimeout(200)
-check('A sees B’s rename', (await titles(a.page))[0] === 'Write Q4 report')
-const bDone = await b.page.$$eval('.trow.done .title', (els) => els.map((e) => e.textContent))
+const aTitles = await eventually(a.page, () => titles(a.page), (t) => t[0] === 'Write Q4 report')
+check('A sees B’s rename', aTitles[0] === 'Write Q4 report', aTitles.join('|'))
+const doneTitles = (p) => p.$$eval('.trow.done .title', (els) => els.map((e) => e.textContent))
+const bDone = await eventually(b.page, () => doneTitles(b.page), (d) => d.join() === 'Call bank')
 check('B sees A’s completion', bDone.join() === 'Call bank', bDone.join())
 
 // delete on A reaches B
@@ -79,8 +92,8 @@ await a.page.keyboard.press('d')
 await a.page.keyboard.press('d')
 await syncNow(a.page)
 await syncNow(b.page)
-await b.page.waitForTimeout(200)
-check('delete syncs', (await titles(b.page)).join('|') === 'Call bank', (await titles(b.page)).join('|'))
+const afterDelete = await eventually(b.page, () => titles(b.page), (t) => t.join('|') === 'Call bank')
+check('delete syncs', afterDelete.join('|') === 'Call bank', afterDelete.join('|'))
 
 // the debounced automatic sync (2 s after a write) works without :sync
 await b.page.keyboard.press('o')

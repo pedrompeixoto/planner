@@ -54,11 +54,15 @@ Android uses long-press then drag.
 - Own small module (~200 lines) instead of a library, so we control every frame.
 
 **Android**
-- Todo list: `LazyColumn` with the `sh.calvin.reorderable` library (Apache 2.0) for reordering,
-  plus horizontal offset for nesting.
+- Todo list: own long-press drag on the `LazyColumn` (same target rules as the web: onto /
+  between, sideways for the level), dragged block moved with `graphicsLayer` translation only.
+  Chosen over `sh.calvin.reorderable` because nesting needs the same hit-testing as the web anyway.
 - Hour grid: custom `Modifier.pointerInput` with `detectDragGesturesAfterLongPress`;
   move the item with `Modifier.offset { }` (layout-phase only, no recomposition per frame).
 - Haptic tick on pickup and every time the snapped time changes.
+- Not on Android yet: the week view and dragging past the screen edge to change day.
+  Change the date in the entry's sheet (or "Tomorrow"); swipe the day pager to look around.
+- Swipe a todo right to complete it, left to delete it (with Undo).
 
 ## Keyboard equivalents (web)
 

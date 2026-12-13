@@ -1,6 +1,8 @@
 # Implementation plan
 
-Status: **draft for review**. Nothing is implemented yet.
+Status: **phases 1–5 implemented** and tested locally (see README → Status). Phase 6 in progress.
+The worker is not deployed yet. Where the build differs from this plan, it's noted under
+"Changes during implementation" at the end.
 Details live in `spec/`: [data model](spec/data-model.md), [sync protocol](spec/sync-protocol.md),
 [web keymap](spec/keymap-web.md), [drag and drop](spec/drag-and-drop.md), [theme](spec/theme.md).
 
@@ -80,6 +82,21 @@ Startup and memory profiling on both clients, empty states, error states, backup
 | Android 14+ restricts exact alarms | Use `USE_EXACT_ALARM` (allowed for calendar/reminder apps) |
 | Web Push on Safari requires the site to be added to the Home Screen | Main target is Chrome/Firefox on desktop |
 | A reminder fires on both phone and browser | `devices` per reminder + a per-device toggle |
+
+## Changes during implementation
+
+| Planned | Built | Why |
+|---|---|---|
+| Room schema mirroring the spec | One `records` table storing each record's JSON, plus `outbox` | Same shape as the server; fields from newer clients survive an edit; one migration path |
+| `sh.calvin.reorderable` for todo drag | Own long-press drag | Nesting needs the web's onto/between/level hit-testing anyway |
+| OkHttp | `HttpURLConnection` | One request type; smaller APK |
+| `@cloudflare/vitest-pool-workers` | `@cloudflare/vitest-plugin` | The former is deprecated |
+| Counts like `3x` | Counts start with `5`–`9` | `1`–`4` switch screens instantly (no wait for a possible count) |
+| — | `v` week view, `T` habit target, `*monthly-nth`, `until` / `xN` | Small additions to the keymap spec |
+| Done todos hidden | Visible until the end of the day, then in `:archive` | You see what you finished today |
+| — | A series with an occurrence today doesn't also carry a missed one | Avoids "Gym" twice on Today |
+| — | One occurrence can't switch timed ↔ day task | An override can't express it cleanly; use following/all |
+| Android: drag past the edge to change day, week view | Not yet | Date field / "Tomorrow" in the entry sheet; day pager |
 
 ## Not in scope (for now)
 

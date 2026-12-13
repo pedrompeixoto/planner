@@ -13,7 +13,10 @@ through a lookup table: no async work between a key and the visible result.
 | Search | `/` | `Enter` jumps; `Esc` cancels |
 
 - A new item left with an empty title is discarded.
-- Normal-mode keys accept a count where it makes sense: `5j`, `3x`.
+- Normal-mode keys accept a count where it makes sense: `5j`, `7x`.
+  A digit starts a count only if no key is bound to it (and it isn't `0`); once a count has
+  started, every digit extends it. `1`–`4` switch screens, so counts start with `5`–`9`:
+  `5j`, `52j`, `60x`. For 2–4, press the key again (`jjj`).
 - Multi-key sequences (`gg`, `dd`, `cc`, `za`) time out after 1 s.
 
 ## Global (normal mode)
@@ -53,6 +56,7 @@ through a lookup table: no async work between a key and the visible result.
 | `h` `l` | Previous / next day |
 | `H` `L` | Previous / next week |
 | `t` | Jump to today |
+| `v` | Switch between day and week view |
 | `r` | Toggle rollover on a day task |
 | `R` | Add or edit a reminder |
 | `Tab` | Switch focus between hour grid and day tasks |
@@ -76,6 +80,8 @@ Mouse drag and drop for all of these: see [drag-and-drop.md](drag-and-drop.md).
 | `… *mon,wed` | Repeat weekly on those days |
 | `… *2w thu` | Every 2 weeks on Thursday |
 | `… *monthly` / `*yearly` | Repeat on this date every month / year |
+| `… *monthly-nth` | Repeat on this weekday of the month ("2nd Tuesday"; 5th becomes "last") |
+| `… *daily until 2027-06-30` / `… *daily x10` | With an end date / a number of times |
 
 **Recurring scope prompt:** editing, dragging or deleting an occurrence shows
 `this (t) · following (f) · all (a)`; one key picks, `Esc` cancels.
@@ -87,6 +93,8 @@ Mouse drag and drop for all of these: see [drag-and-drop.md](drag-and-drop.md).
 | `h` `l` | Move between day columns in the week grid |
 | `x` `Space` | Toggle log for the selected day |
 | `H` `L` | Previous / next week |
+| `t` | Jump to this week |
+| `T` | Set the target of the selected habit |
 
 ## Commands
 

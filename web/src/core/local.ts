@@ -46,3 +46,6 @@ export function deviceId(): string {
 export const [serverUrl, setServerUrl] = local<string>('serverUrl', '')
 export const [syncToken, setSyncToken] = local<string>('syncToken', '')
 export const [notifyOn, setNotifyOn] = local<boolean>('notify', false)
+/** date of the last :export, and of the last "back up" hint (at most one per day) */
+export const [lastExport, setLastExport] = local<string>('lastExport', '')
+export const [backupHinted, setBackupHinted] = local<string>('backupHinted', '')

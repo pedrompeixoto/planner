@@ -78,6 +78,10 @@ fun HabitsScreen(app: AppState) {
                 )
             }
         }
+        if (habits.isEmpty()) Text(
+            if (showArchived) "No archived habits." else "No habits yet. Add one below, e.g. \"Gym 3/w\".",
+            color = t.muted, modifier = Modifier.padding(16.dp),
+        )
         LazyColumn(Modifier.weight(1f)) {
             items(habits, key = { it.id }) { h ->
                 val ds = dates[h.id].orEmpty()
@@ -112,8 +116,8 @@ fun HabitsScreen(app: AppState) {
         TextButton(onClick = { showArchived = !showArchived }, modifier = Modifier.padding(start = 8.dp)) {
             Text(if (showArchived) "Show active" else "Show archived", fontSize = 12.sp)
         }
-        QuickAddBar("New habit — e.g. Gym 3") { text ->
-            val m = Regex("^(.*?)\\s+(\\d+)(/m)?$").find(text)
+        QuickAddBar("New habit — e.g. Gym 3/w or Read 10/m") { text ->
+            val m = Regex("^(.*?)\\s+(\\d+)(/[wm])?$").find(text)
             val title = m?.groupValues?.get(1) ?: text
             val target = m?.groupValues?.get(2)?.toIntOrNull()?.coerceIn(1, 31) ?: 1
             val last = snap.habits.values.filter { !it.deleted }.maxOfOrNull { it.sortKey }

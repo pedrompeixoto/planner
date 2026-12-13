@@ -12,6 +12,7 @@ import { Store } from './core/store'
 import { SyncClient } from './core/sync'
 import { startReminders } from './reminders/web-reminders'
 import { App } from './ui/App'
+import { backupHint } from './ui/backup'
 
 async function boot() {
   const t0 = performance.now()
@@ -32,6 +33,7 @@ async function boot() {
   if (!sync.configured()) ensureTimeZone()
   sync.start()
   startReminders()
+  setTimeout(backupHint, 3000)
   window.addEventListener('pagehide', () => void store.flush())
 }
 
