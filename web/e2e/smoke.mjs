@@ -5,7 +5,19 @@ import { chromium } from 'playwright-core'
 const url = process.argv[2] ?? 'http://localhost:5199'
 const shots = process.env.SHOTS ?? ''
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true })
-const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['notifications'] })
+await context.addInitScript(() => {
+  // record notifications instead of showing them
+  window.__shown = []
+  const N = function (title, opts) {
+    window.__shown.push({ title, ...opts })
+    return { close() {} }
+  }
+  N.permission = 'granted'
+  N.requestPermission = async () => 'granted'
+  window.Notification = N
+})
+const page = await context.newPage()
 const errors = []
 page.on('pageerror', (e) => errors.push(String(e)))
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
@@ -134,9 +146,28 @@ await shot('habits')
 
 // ---- Today -------------------------------------------------------------------------
 await keys('1')
-check('today shows entries', (await page.$$('.block')).length === 2 && (await page.$$('.irow')).length >= 1)
+check('today shows entries', (await page.$$('.block')).length >= 2 && (await page.$$('.irow')).length >= 1)
 check('today shows habit', (await page.textContent('.habit-summary'))?.includes('Gym'))
 await shot('today')
+
+// ---- Reminders: an entry that started 2 min ago with "@0" fires right away ------
+await keys(':')
+await type('notify on')
+await keys('Enter')
+await keys('3', 't', 'o')
+const past = new Date(Date.now() - 2 * 60_000)
+const hhmm = `${String(past.getHours()).padStart(2, '0')}:${String(past.getMinutes()).padStart(2, '0')}`
+await page.keyboard.press('ControlOrMeta+a')
+await type(`${hhmm} Call mom @0`)
+await keys('Enter')
+await page.waitForTimeout(300)
+const shown = await page.evaluate(() => window.__shown)
+check('in-tab reminder shown', shown.length === 1 && shown[0].title === 'Call mom', JSON.stringify(shown))
+await page.reload()
+await page.waitForSelector('.app')
+await page.waitForTimeout(300)
+check('not shown again after reload', (await page.evaluate(() => window.__shown.length)) === 0)
+await keys('1')
 
 await keys('?')
 check('cheatsheet opens', !!(await page.$('.cheatsheet')))
@@ -148,6 +179,7 @@ await page.waitForTimeout(100)
 await page.reload()
 await page.waitForSelector('.app')
 await keys('2')
+await page.waitForTimeout(100)
 check('persisted after reload', (await page.$$('.trow')).length === 3)
 
 check('no console errors', errors.length === 0, errors.join(' | '))

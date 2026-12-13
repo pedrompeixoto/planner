@@ -1,0 +1,97 @@
+// Two browser profiles syncing through a local worker (`wrangler dev`).
+// Usage: CHROME_PATH=… node e2e/sync.mjs [webUrl] [workerUrl] [token]
+import { chromium } from 'playwright-core'
+
+const [web = 'http://localhost:5199', worker = 'http://127.0.0.1:8799', token = 'dev-token-123'] = process.argv.slice(2)
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
+let failed = 0
+const check = (name, ok, extra = '') => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`)
+  if (!ok) failed++
+}
+
+async function device() {
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } })
+  const page = await ctx.newPage()
+  const errors = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  await page.goto(web)
+  await page.waitForSelector('.app')
+  return { page, errors }
+}
+
+async function configure(page) {
+  await page.keyboard.press(':')
+  await page.keyboard.type('settings')
+  await page.keyboard.press('Enter')
+  await page.fill('input[placeholder^="https://"]', worker)
+  await page.fill('input[type=password]', token)
+  await page.click('button[type=submit]')
+  await page.waitForFunction(() => document.querySelector('.status .sync')?.textContent?.includes('synced'), null, { timeout: 10000 })
+}
+
+const syncNow = async (page) => {
+  await page.keyboard.press(':')
+  await page.keyboard.type('sync')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.querySelector('.status-msg')?.textContent?.includes('Synced'), null, { timeout: 10000 })
+}
+
+const a = await device()
+const b = await device()
+
+// device A works offline first, then connects
+await a.page.keyboard.press('2')
+for (const t of ['Write report', 'Call bank']) {
+  await a.page.keyboard.press('o')
+  await a.page.keyboard.type(t)
+  await a.page.keyboard.press('Enter')
+}
+await configure(a.page)
+await configure(b.page)
+await a.page.keyboard.press('2')
+await b.page.keyboard.press('2')
+await b.page.waitForTimeout(200)
+const titles = (p) => p.$$eval('.trow .title', (els) => els.map((e) => e.textContent))
+check('B received A’s offline tasks', (await titles(b.page)).join('|') === 'Write report|Call bank', (await titles(b.page)).join('|'))
+
+// concurrent edits: B renames, A completes; both survive (different records) or LWW (same record)
+await b.page.keyboard.press('g')
+await b.page.keyboard.press('g')
+await b.page.keyboard.press('c')
+await b.page.keyboard.press('c')
+await b.page.keyboard.type('Write Q4 report')
+await b.page.keyboard.press('Enter')
+await a.page.keyboard.press('G')
+await a.page.keyboard.press('x')
+await syncNow(b.page)
+await syncNow(a.page)
+await syncNow(b.page)
+await a.page.waitForTimeout(200)
+check('A sees B’s rename', (await titles(a.page))[0] === 'Write Q4 report')
+const bDone = await b.page.$$eval('.trow.done .title', (els) => els.map((e) => e.textContent))
+check('B sees A’s completion', bDone.join() === 'Call bank', bDone.join())
+
+// delete on A reaches B
+await a.page.keyboard.press('g')
+await a.page.keyboard.press('g')
+await a.page.keyboard.press('d')
+await a.page.keyboard.press('d')
+await syncNow(a.page)
+await syncNow(b.page)
+await b.page.waitForTimeout(200)
+check('delete syncs', (await titles(b.page)).join('|') === 'Call bank', (await titles(b.page)).join('|'))
+
+// the debounced automatic sync (2 s after a write) works without :sync
+await b.page.keyboard.press('o')
+await b.page.keyboard.type('Auto synced')
+await b.page.keyboard.press('Enter')
+await b.page.waitForTimeout(3500)
+await syncNow(a.page)
+await a.page.waitForTimeout(200)
+check('debounced sync', (await titles(a.page)).includes('Auto synced'), (await titles(a.page)).join('|'))
+
+check('no page errors', !a.errors.length && !b.errors.length, [...a.errors, ...b.errors].join(' | '))
+await browser.close()
+console.log(failed ? `${failed} failed` : 'all passed')
+process.exit(failed ? 1 : 0)
