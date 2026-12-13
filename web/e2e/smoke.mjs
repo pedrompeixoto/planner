@@ -1,0 +1,156 @@
+// Browser smoke test: drives the app with the keyboard and mouse and checks results.
+// Usage: CHROME_PATH=/path/to/chrome node e2e/smoke.mjs [url]
+import { chromium } from 'playwright-core'
+
+const url = process.argv[2] ?? 'http://localhost:5199'
+const shots = process.env.SHOTS ?? ''
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true })
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+const errors = []
+page.on('pageerror', (e) => errors.push(String(e)))
+page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+
+let failed = 0
+const check = (name, ok, extra = '') => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`)
+  if (!ok) failed++
+}
+const shot = async (name) => shots && (await page.screenshot({ path: `${shots}/${name}.png` }))
+const keys = async (...ks) => {
+  for (const k of ks) await page.keyboard.press(k)
+}
+const type = async (s) => page.keyboard.type(s)
+const texts = (sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent.trim()))
+
+await page.goto(url)
+await page.waitForSelector('.app')
+
+// ---- Todo -------------------------------------------------------------------------
+await keys('2')
+check('todo screen', (await page.textContent('.screen-head h1')) === 'Todo')
+await keys('o')
+await type('Plan trip')
+await keys('Enter')
+await keys('o')
+await type('Book flights')
+await keys('Enter')
+await keys('o')
+await type('Book hotel')
+await keys('Escape')
+check('three tasks added', (await texts('.trow .title')).join('|') === 'Plan trip|Book flights|Book hotel')
+await keys('k', '>', 'j', '>')
+let rows = await page.$$eval('.trow', (els) => els.map((e) => e.style.paddingLeft))
+check('indent makes children', rows.join() === '12px,36px,36px', rows.join())
+await keys('x')
+check('goal progress 1/2', (await page.textContent('.progress'))?.includes('1/2'))
+await keys('g', 'g', 'z', 'a')
+check('fold hides children', (await page.$$('.trow')).length === 1)
+await keys('z', 'R', 'j', 'c', 'c')
+await type('Book cheap flights')
+await keys('Enter')
+check('cc replaces title', (await texts('.trow .title'))[1] === 'Book cheap flights')
+await keys('u')
+check('undo restores title', (await texts('.trow .title'))[1] === 'Book flights')
+await keys('Control+r')
+check('redo', (await texts('.trow .title'))[1] === 'Book cheap flights')
+await keys('G', 'K')
+check('K moves up', (await texts('.trow .title')).join('|') === 'Plan trip|Book hotel|Book cheap flights')
+await keys('/')
+await type('cheap')
+await keys('Enter')
+check('search moves cursor', (await page.textContent('.trow.cursor .title')) === 'Book cheap flights')
+await shot('todo')
+
+// mouse: drag "Book cheap flights" to the root level, below everything
+const last = await page.$('.trow:nth-child(3)')
+const box = await last.boundingBox()
+await page.mouse.move(box.x + 150, box.y + box.height / 2)
+await page.mouse.down()
+await page.mouse.move(box.x + 120, box.y + box.height / 2 + 4, { steps: 3 })
+await page.mouse.move(box.x + 100, box.y + box.height * 0.9, { steps: 5 })
+await page.waitForTimeout(50)
+await page.mouse.up()
+rows = await page.$$eval('.trow', (els) => els.map((e) => e.style.paddingLeft))
+check('drag left outdents', rows.join() === '12px,36px,12px', rows.join())
+
+// ---- Agenda -------------------------------------------------------------------------
+await keys('3')
+check('agenda screen', !!(await page.$('.day-panes')))
+await keys('o')
+await type('Dentist !nr')
+await keys('Enter')
+await keys('o')
+await page.keyboard.press('ControlOrMeta+a')
+await type('14-15:30 Review @-15')
+await keys('Enter')
+await keys('o')
+await page.keyboard.press('ControlOrMeta+a')
+await type('9:00 Standup *daily')
+await keys('Enter')
+check('timed entries in grid', (await texts('.block .block-title')).sort().join('|') === 'Review|Standup')
+check('day task in list', (await texts('.day-tasks .irow .title')).join('|') === 'Dentist')
+await shot('agenda-day')
+
+// J on a timed entry moves it 15 min; Standup is a series → scope prompt
+await page.click('.block:has-text("Review")')
+await keys('J')
+check('J moves 15 min', (await page.textContent('.block.cursor .time'))?.startsWith('14:15'))
+await page.click('.block:has-text("Standup")')
+await keys('J')
+check('scope prompt for series', !!(await page.$('.scope-prompt')))
+await keys('t')
+check('this-event override', (await page.textContent('.block:has-text("Standup") .time'))?.startsWith('09:15'))
+await keys('l')
+check('next day keeps series time', (await page.textContent('.block:has-text("Standup") .time'))?.startsWith('09:00'))
+await keys('h')
+
+// drag Review 1h later
+const rv = await page.$('.block:has-text("Review")')
+const rb = await rv.boundingBox()
+await page.mouse.move(rb.x + 20, rb.y + 20)
+await page.mouse.down()
+await page.mouse.move(rb.x + 20, rb.y + 40, { steps: 3 })
+await page.mouse.move(rb.x + 20, rb.y + 20 + 48, { steps: 6 })
+await page.waitForTimeout(50)
+await page.mouse.up()
+check('drag moves entry 1h', (await page.textContent('.block:has-text("Review") .time'))?.startsWith('15:15'))
+
+await keys('v')
+check('week view', (await page.$$('.week-col')).length === 7)
+await shot('agenda-week')
+await keys('v')
+
+// ---- Habits ------------------------------------------------------------------------
+await keys(':')
+await type('habit Gym 3/w')
+await keys('Enter')
+check('habit created', (await page.textContent('.hg-row .title'))?.includes('Gym'))
+await keys('x')
+check('logged today', (await page.$$('.hg-row .cell.on')).length === 1)
+await keys('h', 'x')
+const prog = await page.textContent('.hg-row .progress-cell')
+check('progress counts', /2\/3|1\/3/.test(prog ?? ''), prog)
+await shot('habits')
+
+// ---- Today -------------------------------------------------------------------------
+await keys('1')
+check('today shows entries', (await page.$$('.block')).length === 2 && (await page.$$('.irow')).length >= 1)
+check('today shows habit', (await page.textContent('.habit-summary'))?.includes('Gym'))
+await shot('today')
+
+await keys('?')
+check('cheatsheet opens', !!(await page.$('.cheatsheet')))
+await keys('Escape')
+check('cheatsheet closes', !(await page.$('.cheatsheet')))
+
+// persistence: reload and check data survived
+await page.waitForTimeout(100)
+await page.reload()
+await page.waitForSelector('.app')
+await keys('2')
+check('persisted after reload', (await page.$$('.trow')).length === 3)
+
+check('no console errors', errors.length === 0, errors.join(' | '))
+await browser.close()
+console.log(failed ? `${failed} failed` : 'all passed')
+process.exit(failed ? 1 : 0)

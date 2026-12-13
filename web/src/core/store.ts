@@ -12,8 +12,9 @@ export type Key = string
 export const keyOf = (type: RecordType, id: string): Key => `${type}/${id}`
 
 /** A record before it gets its envelope stamped. */
-export type Draft<T extends AnyRecord = AnyRecord> = Omit<T, 'updatedAt' | 'deviceId'> &
-  Partial<Pick<T, 'updatedAt' | 'deviceId'>>
+export type Draft<T extends AnyRecord = AnyRecord> = T extends AnyRecord
+  ? Omit<T, 'updatedAt' | 'deviceId'> & Partial<Pick<T, 'updatedAt' | 'deviceId'>>
+  : never
 
 interface Step {
   label: string
@@ -176,6 +177,17 @@ export class Store {
       if (!cur || (cur.updatedAt === s.updatedAt && cur.deviceId === s.deviceId)) this.dropOutbox(keyOf(s.type, s.id))
     }
     this.scheduleFlush()
+  }
+
+  /** Queues records for push as they are (no new timestamp), e.g. after an import. */
+  enqueue(records: readonly AnyRecord[]) {
+    for (const r of records) {
+      const key = keyOf(r.type, r.id)
+      this.outbox.add(key)
+      this.outboxDirty.set(key, true)
+    }
+    this.scheduleFlush()
+    for (const l of this.writeListeners) l()
   }
 
   private dropOutbox(key: Key) {
