@@ -1,0 +1,382 @@
+package app.planner.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import app.planner.core.Dates
+import app.planner.core.Row as TreeRow
+import app.planner.core.SortKey
+import app.planner.core.Task
+import app.planner.core.Tree
+import app.planner.core.uuidv7
+import java.time.ZoneId
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+
+private val ROW = 48.dp
+private val INDENT = 24.dp
+
+private sealed interface Target {
+    data class Onto(val row: Int) : Target
+    data class Between(val slot: Int, val depth: Int) : Target
+}
+
+@Composable
+fun TodoScreen(app: AppState) {
+    val t = LocalTokens.current
+    val snap by app.repo.state.collectAsState()
+    var folded by remember { mutableStateOf(app.repo.prefs.folded) }
+    var showDone by remember { mutableStateOf(false) }
+    val dayStart = remember(app.today) { Dates.parse(app.today).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }
+    val tree = remember(snap.tasks, folded, showDone, dayStart) {
+        Tree.build(snap.tasks.values, folded) { showDone || !it.done || (it.completedAt ?: 0) >= dayStart }
+    }
+    val rows = tree.rows
+    var editing by remember { mutableStateOf<String?>(null) }
+    val density = LocalDensity.current
+    val rowPx = with(density) { ROW.toPx() }
+    val indentPx = with(density) { INDENT.toPx() }
+    val haptic = LocalHapticFeedback.current
+    val list = rememberLazyListState()
+
+    // drag state
+    var dragId by remember { mutableStateOf<String?>(null) }
+    var dragIndex by remember { mutableStateOf(0) }
+    var blockEnd by remember { mutableStateOf(0) }
+    var dy by remember { mutableFloatStateOf(0f) }
+    var dx by remember { mutableFloatStateOf(0f) }
+    var startScroll by remember { mutableFloatStateOf(0f) }
+    var target by remember { mutableStateOf<Target?>(null) }
+    var autoScroll by remember { mutableFloatStateOf(0f) }
+
+    fun scrollPx() = list.firstVisibleItemIndex * rowPx + list.firstVisibleItemScrollOffset
+
+    fun compute(): Target? {
+        val drag = rows.getOrNull(dragIndex) ?: return null
+        val pos = dragIndex * rowPx + rowPx / 2 + dy + (scrollPx() - startScroll)
+        val i = floor(pos / rowPx).toInt()
+        val frac = pos / rowPx - i
+        val overSelf = i in dragIndex until blockEnd
+        if (!overSelf && i in rows.indices && frac > 0.3f && frac < 0.7f) return Target.Onto(i)
+        var slot = (if (frac >= 0.5f) i + 1 else i).coerceIn(0, rows.size)
+        if (overSelf || (slot > dragIndex && slot <= blockEnd)) slot = dragIndex
+        val above = (slot - 1 downTo 0).firstOrNull { it < dragIndex || it >= blockEnd }?.let { rows[it] }
+        val below = (slot until rows.size).firstOrNull { it < dragIndex || it >= blockEnd }?.let { rows[it] }
+        val max = above?.let { it.depth + 1 } ?: 0
+        val min = below?.let { minOf(it.depth, max) } ?: 0
+        return Target.Between(slot, (drag.depth + (dx / indentPx).roundToInt()).coerceIn(min, max))
+    }
+
+    fun drop() {
+        val tg = target ?: return
+        val row = rows.getOrNull(dragIndex) ?: return
+        val id = row.task.id
+        val parentId: String?
+        val sortKey: String
+        when (tg) {
+            is Target.Onto -> {
+                val p = rows[tg.row].task
+                if (p.id == id || tree.isAncestor(id, p.id)) return
+                parentId = p.id
+                sortKey = SortKey.safeBetween(tree.children[p.id].orEmpty().filter { it.id != id }.lastOrNull()?.sortKey, null)
+            }
+            is Target.Between -> {
+                if (tg.slot == dragIndex && tg.depth == row.depth) return
+                var parent: String? = null
+                var prev: String? = null
+                for (k in tg.slot - 1 downTo 0) {
+                    if (k in dragIndex until blockEnd) continue
+                    val r = rows[k]
+                    if (r.depth == tg.depth && prev == null) prev = r.task.id
+                    if (r.depth < tg.depth) { parent = r.task.id; break }
+                }
+                if (parent != null && (parent == id || tree.isAncestor(id, parent))) return
+                val sib = tree.children[parent ?: ""].orEmpty().filter { it.id != id }
+                val pi = if (prev != null) sib.indexOfFirst { it.id == prev } else -1
+                parentId = parent
+                sortKey = SortKey.safeBetween(sib.getOrNull(pi)?.sortKey, sib.getOrNull(pi + 1)?.sortKey)
+            }
+        }
+        val cur = snap.tasks[id] ?: return
+        app.repo.commit(listOf(cur.copy(parentId = parentId, sortKey = sortKey)), "moved")
+    }
+
+    // auto-scroll while dragging near the top or bottom edge
+    LaunchedEffect(dragId) {
+        while (dragId != null) {
+            if (autoScroll != 0f) {
+                list.scrollBy(autoScroll)
+                val nt = compute()
+                if (nt != target) { target = nt; haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+            }
+            delay(16)
+        }
+    }
+
+    fun toggle(task: Task) {
+        val done = !task.done
+        app.repo.commit(listOf(task.copy(done = done, completedAt = if (done) app.repo.now() else null)), if (done) "done" else "not done")
+    }
+
+    fun delete(task: Task) {
+        val ids = tree.subtree(task.id)
+        app.commit(ids.mapNotNull { snap.tasks[it]?.copy(deleted = true) }, if (ids.size > 1) "deleted ${ids.size} tasks" else "deleted")
+    }
+
+    fun add(text: String, parentId: String?) {
+        val kids = tree.children[parentId ?: ""].orEmpty()
+        val now = app.repo.now()
+        app.repo.commit(
+            listOf(Task(id = uuidv7(), title = text, parentId = parentId, sortKey = SortKey.safeBetween(kids.lastOrNull()?.sortKey, null), createdAt = now)),
+            "added",
+        )
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${rows.count { !it.task.done }} open", color = t.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = { showDone = !showDone }) { Text(if (showDone) "Hide completed" else "Show completed", fontSize = 12.sp) }
+            TextButton(onClick = {
+                folded = if (folded.isEmpty()) tree.children.keys.filter { it.isNotEmpty() }.toSet() else emptySet()
+                app.repo.prefs.folded = folded
+            }) { Text(if (folded.isEmpty()) "Fold all" else "Unfold all", fontSize = 12.sp) }
+        }
+        Box(
+            Modifier.weight(1f).pointerInput(tree) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { at ->
+                        val i = floor((at.y + scrollPx()) / rowPx).toInt()
+                        if (i !in rows.indices) return@detectDragGesturesAfterLongPress
+                        var end = i + 1
+                        while (end < rows.size && rows[end].depth > rows[i].depth) end++
+                        dragIndex = i; blockEnd = end; dy = 0f; dx = 0f
+                        startScroll = scrollPx()
+                        dragId = rows[i].task.id
+                        target = null
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    },
+                    onDrag = { ch, amount ->
+                        if (dragId == null) return@detectDragGesturesAfterLongPress
+                        ch.consume()
+                        dy += amount.y; dx += amount.x
+                        val h = list.layoutInfo.viewportSize.height
+                        autoScroll = when {
+                            ch.position.y < rowPx -> -12f
+                            ch.position.y > h - rowPx -> 12f
+                            else -> 0f
+                        }
+                        val nt = compute()
+                        if (nt != target) { target = nt; haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+                    },
+                    onDragEnd = { if (dragId != null) drop(); dragId = null; target = null; autoScroll = 0f; dy = 0f },
+                    onDragCancel = { dragId = null; target = null; autoScroll = 0f; dy = 0f },
+                )
+            },
+        ) {
+            LazyColumn(state = list, modifier = Modifier.fillMaxSize(), userScrollEnabled = dragId == null) {
+                itemsIndexed(rows, key = { _, r -> r.task.id }) { index, row ->
+                    val inBlock = dragId != null && index in dragIndex until blockEnd
+                    val rowState by rememberUpdatedState(row)
+                    val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+                        if (v == SwipeToDismissBoxValue.EndToStart) { delete(rowState.task); true }
+                        else if (v == SwipeToDismissBoxValue.StartToEnd) { toggle(rowState.task); false } else false
+                    })
+                    SwipeToDismissBox(
+                        state = swipe,
+                        gesturesEnabled = dragId == null,
+                        enableDismissFromStartToEnd = true,
+                        backgroundContent = {
+                            val toDone = swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+                            Box(
+                                Modifier.fillMaxSize().background(if (toDone) t.accentSoft else t.dangerSoft).padding(horizontal = 20.dp),
+                                contentAlignment = if (toDone) Alignment.CenterStart else Alignment.CenterEnd,
+                            ) { Text(if (toDone) "✓ done" else "delete", color = if (toDone) t.accent else t.danger) }
+                        },
+                        modifier = Modifier
+                            .zIndex(if (inBlock) 5f else 0f)
+                            .graphicsLayer {
+                                if (inBlock) {
+                                    translationY = dy + (scrollPx() - startScroll)
+                                    alpha = 0.92f
+                                    shadowElevation = 12f
+                                }
+                            },
+                    ) {
+                        TodoRow(
+                            row = row,
+                            dragging = inBlock,
+                            onTap = { editing = row.task.id },
+                            onToggle = { toggle(row.task) },
+                            onFold = {
+                                folded = if (row.task.id in folded) folded - row.task.id else folded + row.task.id
+                                app.repo.prefs.folded = folded
+                            },
+                        )
+                    }
+                }
+            }
+            // drop indicator
+            val tg = target
+            if (dragId != null && tg != null) {
+                val scroll = scrollPx()
+                when (tg) {
+                    is Target.Onto -> Box(
+                        Modifier
+                            .offset { IntOffset((12.dp.toPx() + rows[tg.row].depth * indentPx).roundToInt(), (tg.row * rowPx - scroll).roundToInt()) }
+                            .fillMaxWidth().height(ROW)
+                            .border(1.5.dp, t.accent, RoundedCornerShape(6.dp)),
+                    )
+                    is Target.Between -> Box(
+                        Modifier
+                            .offset { IntOffset((12.dp.toPx() + tg.depth * indentPx).roundToInt(), (tg.slot * rowPx - scroll - 1).roundToInt()) }
+                            .fillMaxWidth().height(2.dp).background(t.accent),
+                    )
+                }
+            }
+            if (rows.isEmpty()) Text("No tasks. Add one below.", color = t.muted, modifier = Modifier.align(Alignment.Center))
+        }
+        QuickAddBar("Add a task") { add(it, null) }
+    }
+
+    editing?.let { id ->
+        snap.tasks[id]?.let { task ->
+            TaskSheet(app, task, tree, onClose = { editing = null }, onDelete = { editing = null; delete(task) }, onAddChild = { add(it, task.id) })
+        } ?: run { editing = null }
+    }
+}
+
+@Composable
+private fun TodoRow(
+    row: TreeRow,
+    dragging: Boolean,
+    onTap: () -> Unit,
+    onToggle: () -> Unit,
+    onFold: () -> Unit,
+) {
+    val t = LocalTokens.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(ROW)
+            .background(if (dragging) t.raised else t.bg)
+            .clickable(onClick = onTap)
+            .padding(start = 4.dp + INDENT * row.depth, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(20.dp).clickable(enabled = row.childCount > 0, onClick = onFold), contentAlignment = Alignment.Center) {
+            if (row.childCount > 0) Text(if (row.folded) "▸" else "▾", color = t.muted, fontSize = 14.sp)
+        }
+        CheckBox(row.task.done, onToggle)
+        Text(
+            row.task.title,
+            Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = if (row.task.done) t.muted else t.text,
+            textDecoration = if (row.task.done) TextDecoration.LineThrough else null,
+        )
+        if (row.childCount > 0) Text("${row.doneCount}/${row.childCount}", color = t.muted, fontSize = 12.sp, fontFamily = Mono)
+        if (row.task.notes.isNotBlank()) Text("  ≡", color = t.muted, fontSize = 12.sp)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TaskSheet(app: AppState, task: Task, tree: Tree, onClose: () -> Unit, onDelete: () -> Unit, onAddChild: (String) -> Unit) {
+    val t = LocalTokens.current
+    var title by remember(task.id) { mutableStateOf(task.title) }
+    var notes by remember(task.id) { mutableStateOf(task.notes) }
+    var child by remember(task.id) { mutableStateOf("") }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    fun save() {
+        onClose()
+        if (title.isNotBlank() && (title.trim() != task.title || notes != task.notes)) {
+            app.repo.state.value.tasks[task.id]?.let { app.repo.commit(listOf(it.copy(title = title.trim(), notes = notes)), "saved") }
+        }
+    }
+    fun schedule(date: String) {
+        save()
+        val s = app.repo.state.value
+        val last = s.agenda.values.filter { !it.deleted && it.date == date && it.start == null }.maxOfOrNull { it.sortKey }
+        app.repo.commit(listOf(newDayTask(date, task.title, SortKey.between(last, null), s.rolloverDefault).copy(taskId = task.id)), "scheduled")
+        app.message("Scheduled for $date")
+    }
+    ModalBottomSheet(onDismissRequest = { save() }, sheetState = sheet, containerColor = t.surface) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Task") })
+            OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth().height(120.dp), label = { Text("Notes") })
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(child, { child = it }, Modifier.weight(1f), label = { Text("Add subtask") }, singleLine = true)
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = { if (child.isNotBlank()) { onAddChild(child.trim()); child = "" } }) { Text("Add") }
+            }
+            val parent = tree.parentOf[task.id]
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { schedule(app.today) }) { Text("Do today") }
+                OutlinedButton(onClick = { schedule(Dates.addDays(app.today, 1)) }) { Text("Tomorrow") }
+                if (!parent.isNullOrEmpty()) OutlinedButton(onClick = {
+                    tree.outdent(task.id)?.let { p -> app.repo.commit(listOf(task.copy(parentId = p.parentId, sortKey = p.sortKey)), "outdented") }
+                    onClose()
+                }) { Text("Outdent") }
+            }
+            Row {
+                OutlinedButton(onClick = onDelete) { Text("Delete", color = t.danger) }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = { save() }) { Text("Save") }
+            }
+        }
+    }
+}

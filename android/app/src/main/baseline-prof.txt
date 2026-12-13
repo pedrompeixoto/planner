@@ -1,0 +1,4 @@
+# Ahead-of-time compile the app's own code on install (startup and first-frame paths).
+# Compose and the other AndroidX libraries ship their own baseline profiles.
+HSPLapp/planner/**->**(**)**
+Lapp/planner/**;

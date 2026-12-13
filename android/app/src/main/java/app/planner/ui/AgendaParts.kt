@@ -1,0 +1,434 @@
+package app.planner.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import app.planner.core.Agenda
+import app.planner.core.AgendaItem
+import app.planner.core.Dates
+import app.planner.core.Instance
+import app.planner.core.Patch
+import app.planner.core.QuickAdd
+import app.planner.core.Reminder
+import app.planner.core.SortKey
+import app.planner.core.uuidv7
+import kotlin.math.roundToInt
+
+val HOUR = 64.dp
+
+data class Lane(val lane: Int, val of: Int)
+
+/** Side-by-side lanes for overlapping entries (same as the web). */
+fun lanes(timed: List<Instance>): Map<String, Lane> {
+    data class It(val key: String, val s: Int, val e: Int)
+    val items = timed.filter { it.start != null }.map {
+        val s = Dates.toMinutes(it.start!!)
+        It(it.key, s, maxOf(s + 15, it.end?.let(Dates::toMinutes) ?: (s + 60)))
+    }.sortedWith(compareBy<It>({ it.s }, { -it.e }))
+    val out = HashMap<String, Lane>()
+    var cluster = ArrayList<Pair<String, Int>>()
+    var clusterEnd = -1
+    var laneEnds = ArrayList<Int>()
+    fun flush() {
+        cluster.forEach { (k, l) -> out[k] = Lane(l, laneEnds.size) }
+        cluster = ArrayList(); laneEnds = ArrayList()
+    }
+    for (it in items) {
+        if (it.s >= clusterEnd) flush()
+        var lane = laneEnds.indexOfFirst { end -> end <= it.s }
+        if (lane < 0) { laneEnds.add(0); lane = laneEnds.size - 1 }
+        laneEnds[lane] = it.e
+        cluster.add(it.key to lane)
+        clusterEnd = maxOf(clusterEnd, it.e)
+    }
+    flush()
+    return out
+}
+
+fun gridRange(timed: List<Instance>, startHour: Int, endHour: Int): Pair<Int, Int> {
+    var s = startHour
+    var e = endHour
+    for (i in timed) {
+        val st = i.start ?: continue
+        s = minOf(s, Dates.toMinutes(st) / 60)
+        e = maxOf(e, (Dates.toMinutes(i.end ?: st) + 59) / 60)
+    }
+    return maxOf(0, s) to minOf(24, maxOf(e, s + 1))
+}
+
+private fun snap(min: Float) = ((min / 15f).roundToInt() * 15)
+
+/**
+ * The hour grid for one day. Long-press a block to move it (15-min snap, haptic tick per
+ * step); drag its bottom handle to resize; drag it up into the task list to make it a
+ * day task. One write on drop.
+ */
+@Composable
+fun HourGrid(
+    app: AppState,
+    day: Agenda.DayView,
+    date: String,
+    nowMinute: Int,
+    onDropToTasks: (Instance) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val t = LocalTokens.current
+    val s = app.repo.state.value
+    val (h0, h1) = gridRange(day.timed, s.dayStartHour, s.dayEndHour)
+    val density = LocalDensity.current
+    val hourPx = with(density) { HOUR.toPx() }
+    val haptic = LocalHapticFeedback.current
+    val laneMap = remember(day.timed) { lanes(day.timed) }
+
+    BoxWithConstraints(modifier.fillMaxWidth().height(HOUR * (h1 - h0)).padding(top = 8.dp)) {
+        val width = maxWidth
+        for (h in h0 until h1) {
+            Box(Modifier.offset(y = HOUR * (h - h0)).fillMaxWidth().height(1.dp).background(t.border))
+            Text(
+                "%02d:00".format(h), fontFamily = Mono, fontSize = 11.sp, color = t.muted,
+                modifier = Modifier.offset(x = 8.dp, y = HOUR * (h - h0) - 8.dp).background(t.bg).padding(end = 4.dp),
+            )
+        }
+        if (date == app.today && nowMinute in h0 * 60 until h1 * 60) {
+            val y = HOUR * ((nowMinute - h0 * 60) / 60f)
+            Box(Modifier.offset(x = 52.dp, y = y - 1.dp).fillMaxWidth().height(2.dp).background(t.accent).zIndex(3f))
+        }
+        for (inst in day.timed) {
+            val st = Dates.toMinutes(inst.start!!)
+            val en = inst.end?.let(Dates::toMinutes) ?: (st + 60)
+            val lane = laneMap[inst.key] ?: Lane(0, 1)
+            var dy by remember(inst.key) { mutableFloatStateOf(0f) }
+            var resizeDy by remember(inst.key) { mutableFloatStateOf(0f) }
+            var dragging by remember(inst.key) { mutableStateOf(false) }
+            var lastStep by remember(inst.key) { mutableIntStateOf(0) }
+            // gesture callbacks outlive this composition: they read the latest values through these
+            val cur by rememberUpdatedState(inst)
+            val gridStart by rememberUpdatedState(h0)
+            fun startOf(i: Instance) = Dates.toMinutes(i.start!!)
+            fun lenOf(i: Instance) = (i.end?.let(Dates::toMinutes) ?: (startOf(i) + 60)) - startOf(i)
+            fun movedStart(i: Instance) = (startOf(i) + snap(dy / hourPx * 60f)).coerceIn(0, 24 * 60 - lenOf(i) - 1)
+            fun resizedEnd(i: Instance) = (startOf(i) + lenOf(i) + snap(resizeDy / hourPx * 60f)).coerceIn(startOf(i) + 15, 24 * 60 - 1)
+            fun isAbove(i: Instance) = (startOf(i) - gridStart * 60) / 60f * hourPx + dy < -hourPx / 2
+            val newStart = movedStart(inst)
+            val newEnd = if (resizeDy != 0f) resizedEnd(inst) else newStart + (en - st)
+            val aboveGrid = dragging && isAbove(inst)
+            val laneW = (width - 60.dp) / lane.of
+            val isNow = date == app.today && nowMinute in st until en
+            Column(
+                Modifier
+                    .zIndex(if (dragging) 5f else 1f)
+                    .offset(x = 56.dp + laneW * lane.lane, y = HOUR * ((st - h0 * 60) / 60f))
+                    .offset { IntOffset(0, if (dragging) ((newStart - st) / 60f * hourPx).roundToInt() else 0) }
+                    .width(laneW - 4.dp)
+                    .height(maxOf(22.dp, HOUR * ((if (resizeDy != 0f) newEnd - st else en - st) / 60f) - 2.dp))
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (isNow) t.accentSoft else t.raised)
+                    .border(1.dp, if (dragging) t.accent else t.border, RoundedCornerShape(6.dp))
+                    .pointerInputDrag(
+                        key = inst.key,
+                        onStart = { dragging = true; lastStep = 0; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                        onDrag = { d ->
+                            dy += d
+                            val step = snap(dy / hourPx * 60f)
+                            if (step != lastStep) { lastStep = step; haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+                        },
+                        onEnd = {
+                            val i = cur
+                            val toTasks = isAbove(i)
+                            val ns = movedStart(i)
+                            dragging = false; dy = 0f
+                            if (toTasks) onDropToTasks(i)
+                            else if (ns != startOf(i)) app.editInst(i, Patch(time = Dates.fromMinutes(ns) to Dates.fromMinutes(ns + lenOf(i))), "moved")
+                        },
+                        onCancel = { dragging = false; dy = 0f },
+                    )
+                    .clickable { app.editing = inst.key }
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                val label = if (aboveGrid) "→ day task" else "${Dates.fromMinutes(newStart)}–${Dates.fromMinutes(newEnd)}"
+                val labelColor = if (dragging || resizeDy != 0f) t.accent else t.muted
+                val rem = s.reminders.values.firstOrNull { !it.deleted && it.itemId == inst.item.id }
+                val marks = (if (inst.item.repeat != null) "  ↻" else "") + (rem?.let { "  @" + QuickAdd.formatReminder(it.offsetMinutes, it.atTime) } ?: "")
+                if ((if (resizeDy != 0f) newEnd - st else en - st) < 45) {
+                    // short block: one line
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (dragging || resizeDy != 0f) label else Dates.fromMinutes(newStart), fontFamily = Mono, fontSize = 11.sp, color = labelColor)
+                        Text(
+                            "  " + inst.title, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = if (inst.done) t.muted else t.text, modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Text(marks, fontSize = 11.sp, color = t.muted, fontFamily = Mono, maxLines = 1)
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, fontFamily = Mono, fontSize = 11.sp, color = labelColor)
+                        Text(marks, fontSize = 11.sp, color = t.muted, fontFamily = Mono, maxLines = 1)
+                    }
+                    Text(
+                        inst.title, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        color = if (inst.done) t.muted else t.text,
+                    )
+                }
+            }
+            // resize handle on the bottom edge
+            if (!dragging) Box(
+                Modifier
+                    .zIndex(6f)
+                    .offset(x = 56.dp + laneW * lane.lane, y = HOUR * ((en - h0 * 60) / 60f) - 14.dp)
+                    .offset { IntOffset(0, resizeDy.roundToInt().coerceAtLeast(-(((en - st - 15) / 60f) * hourPx).roundToInt())) }
+                    .width(laneW - 4.dp)
+                    .height(16.dp)
+                    .pointerInputResize(
+                        key = inst.key,
+                        onDrag = { d ->
+                            resizeDy += d
+                            val step = snap(resizeDy / hourPx * 60f)
+                            if (step != lastStep) { lastStep = step; haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+                        },
+                        onEnd = {
+                            val i = cur
+                            val ne = resizedEnd(i)
+                            resizeDy = 0f
+                            if (ne != startOf(i) + lenOf(i)) app.editInst(i, Patch(time = i.start to Dates.fromMinutes(ne)), "resized")
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.width(28.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(t.muted.copy(alpha = 0.5f)))
+            }
+        }
+    }
+}
+
+private fun Modifier.pointerInputDrag(
+    key: Any, onStart: () -> Unit, onDrag: (Float) -> Unit, onEnd: () -> Unit, onCancel: () -> Unit,
+) = this.then(
+    Modifier.pointerInput(key) {
+        detectDragGesturesAfterLongPress(
+            onDragStart = { onStart() },
+            onDrag = { change, amount -> change.consume(); onDrag(amount.y) },
+            onDragEnd = onEnd,
+            onDragCancel = onCancel,
+        )
+    },
+)
+
+private fun Modifier.pointerInputResize(key: Any, onDrag: (Float) -> Unit, onEnd: () -> Unit) = this.then(
+    Modifier.pointerInput(key) {
+        detectVerticalDragGestures(
+            onVerticalDrag = { change, amount -> change.consume(); onDrag(amount) },
+            onDragEnd = onEnd,
+            onDragCancel = onEnd,
+        )
+    },
+)
+
+/** A day-task row; long-press drag reorders, or drops into the hour grid below. */
+@Composable
+fun InstanceRow(
+    app: AppState,
+    inst: Instance,
+    section: String,
+    modifier: Modifier = Modifier,
+) {
+    val t = LocalTokens.current
+    val reminder = app.repo.state.value.reminders.values.firstOrNull { !it.deleted && it.itemId == inst.item.id }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable { app.editing = inst.key }
+            .padding(start = 4.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CheckBox(inst.done, { app.toggleInst(inst) })
+        if (inst.start != null) {
+            Text("${inst.start}–${inst.end ?: ""}", fontFamily = Mono, fontSize = 12.sp, color = t.muted)
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            inst.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            color = if (inst.done) t.muted else t.text,
+        )
+        if (section == "overdue") Badge("overdue", danger = true)
+        if (section == "carried") Badge("from " + Dates.parse(inst.date).let { "${it.dayOfMonth}/${it.monthValue}" })
+        if (inst.item.repeat != null) Text(" ↻", color = t.muted, fontSize = 12.sp)
+        if (reminder != null) Text(" @" + QuickAdd.formatReminder(reminder.offsetMinutes, reminder.atTime), color = t.muted, fontSize = 11.sp, fontFamily = Mono)
+    }
+}
+
+/** Bottom quick-add field using the quick-add syntax. */
+@Composable
+fun QuickAddBar(placeholder: String, onAdd: (String) -> Unit) {
+    val t = LocalTokens.current
+    var text by remember { mutableStateOf("") }
+    val submit = {
+        if (text.isNotBlank()) onAdd(text.trim())
+        text = ""
+    }
+    Column(Modifier.fillMaxWidth().background(t.surface).imePadding()) {
+        HorizontalDivider(color = t.border)
+        TextField(
+            value = text,
+            onValueChange = { text = it },
+            placeholder = { Text(placeholder, color = t.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            modifier = Modifier.fillMaxWidth(),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = t.surface, unfocusedContainerColor = t.surface,
+                focusedIndicatorColor = t.accent, unfocusedIndicatorColor = t.surface, cursorColor = t.accent,
+            ),
+        )
+    }
+}
+
+/** Finds an instance by key: an item id, or "seriesId:originalDate". */
+fun findInstance(app: AppState, key: String): Instance? {
+    val s = app.repo.state.value
+    val c = key.indexOf(':')
+    if (c < 0) return s.agenda[key]?.takeIf { !it.deleted }?.let(Agenda::single)
+    val series = s.agenda[key.substring(0, c)]?.takeIf { !it.deleted } ?: return null
+    return Agenda.occurrence(series, key.substring(c + 1), s.occurrences[key])
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AgendaEditSheet(app: AppState, key: String) {
+    val inst = remember(key) { findInstance(app, key) } ?: run { app.editing = null; return }
+    val t = LocalTokens.current
+    val reminder = remember(key) { app.repo.state.value.reminders.values.firstOrNull { !it.deleted && it.itemId == inst.item.id } }
+    var title by remember { mutableStateOf(inst.title) }
+    var date by remember { mutableStateOf(inst.date) }
+    var time by remember { mutableStateOf(inst.start?.let { "$it-${inst.end ?: ""}" } ?: "") }
+    var notes by remember { mutableStateOf(inst.notes) }
+    var rollover by remember { mutableStateOf(inst.item.rollover) }
+    var rem by remember { mutableStateOf(reminder?.let { QuickAdd.formatReminder(it.offsetMinutes, it.atTime) } ?: "") }
+    var repeat by remember { mutableStateOf(inst.item.repeat?.let(QuickAdd::formatRepeat) ?: "") }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    fun save() {
+        app.editing = null
+        var p = Patch()
+        if (title.isNotBlank() && title.trim() != inst.title) p = p.copy(title = title.trim())
+        if (notes != inst.notes) p = p.copy(notes = notes)
+        if (date != inst.date && Dates.isLocalDate(date)) p = p.copy(date = date)
+        val curTime = inst.start?.let { "$it-${inst.end ?: ""}" } ?: ""
+        if (time.trim() != curTime) {
+            if (time.isBlank()) p = p.copy(time = null to null)
+            else QuickAdd.parseTimeRange(time.trim(), true)?.let { p = p.copy(time = it.first to it.second) } ?: app.message("Not a time: $time")
+        }
+        if (p != Patch()) app.editInst(inst, p, "saved")
+        val series = app.repo.state.value.agenda[inst.item.id]
+        if (series != null && rollover != series.rollover) app.repo.commit(listOf(series.copy(rollover = rollover)), "rollover")
+        val rv = rem.trim()
+        if (rv != (reminder?.let { QuickAdd.formatReminder(it.offsetMinutes, it.atTime) } ?: "")) {
+            if (rv.isEmpty()) reminder?.let { app.repo.commit(listOf(it.copy(deleted = true)), "reminder") }
+            else QuickAdd.parseReminder(rv)?.let { spec ->
+                app.repo.commit(listOf(reminder?.copy(offsetMinutes = spec.offsetMinutes, atTime = spec.atTime)
+                    ?: Reminder(id = uuidv7(), itemId = inst.item.id, offsetMinutes = spec.offsetMinutes, atTime = spec.atTime)), "reminder")
+            } ?: app.message("Not a reminder: $rv")
+        }
+        val rp = repeat.trim()
+        if (rp != (inst.item.repeat?.let(QuickAdd::formatRepeat) ?: "")) {
+            val cur = app.repo.state.value.agenda[inst.item.id]
+            if (cur != null) {
+                if (rp.isEmpty()) app.repo.commit(
+                    listOf(cur.copy(repeat = null, date = inst.date)) + app.repo.ops.occurrencesOf(cur.id).map { it.copy(deleted = true) }, "repeat off",
+                ) else {
+                    val start = if (cur.repeat != null) cur.date else inst.date
+                    QuickAdd.parseRepeat(rp, start)?.let { app.repo.commit(listOf(cur.copy(date = start, repeat = it)), "repeat") }
+                        ?: app.message("Not a repeat: $rp")
+                }
+            }
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = { save() }, sheetState = sheet, containerColor = t.surface) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(if (inst.isOccurrence) "Repeating event" else if (inst.start != null) "Event" else "Day task", color = t.muted, fontSize = 12.sp)
+            OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(date, { date = it }, Modifier.weight(1f), label = { Text("Date") }, singleLine = true)
+                OutlinedTextField(time, { time = it }, Modifier.weight(1f), label = { Text("Time") }, placeholder = { Text("14:00-15:00") }, singleLine = true)
+            }
+            OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth().heightIn(min = 100.dp), label = { Text("Notes") })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(rem, { rem = it }, Modifier.weight(1f), label = { Text("Reminder") }, placeholder = { Text("-15 / 9:30") }, singleLine = true)
+                OutlinedTextField(repeat, { repeat = it }, Modifier.weight(1f), label = { Text("Repeat") }, placeholder = { Text("mon,wed") }, singleLine = true)
+            }
+            if (time.isBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Roll over if unfinished", Modifier.weight(1f))
+                Switch(rollover, { rollover = it })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { app.editing = null; app.deleteInst(inst) }) { Text("Delete", color = t.danger) }
+                OutlinedButton(onClick = { date = Dates.addDays(if (inst.date < app.today) app.today else inst.date, 1) }) { Text("Tomorrow") }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = { save() }) { Text("Save") }
+            }
+        }
+    }
+}
+
+/** Places a day task between neighbours in a list (by sortKey). */
+fun reorderedKey(list: List<Instance>, from: Int, to: Int): String {
+    val rest = list.filterIndexed { i, _ -> i != from }
+    val a = rest.getOrNull(to - 1)?.item?.sortKey
+    val b = rest.getOrNull(to)?.item?.sortKey
+    return SortKey.safeBetween(a, b)
+}
+
+fun newDayTask(date: String, title: String, sortKey: String, rollover: Boolean) =
+    AgendaItem(id = uuidv7(), date = date, title = title, sortKey = sortKey, rollover = rollover)
