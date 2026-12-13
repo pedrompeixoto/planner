@@ -1,0 +1,185 @@
+package app.planner.core
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+
+// Record types: spec/data-model.md. Field names and JSON match the web client exactly.
+
+val PlannerJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+    explicitNulls = true
+}
+
+object RecordType {
+    const val TASK = "task"
+    const val AGENDA = "agenda"
+    const val OCCURRENCE = "occurrence"
+    const val HABIT = "habit"
+    const val HABIT_LOG = "habitLog"
+    const val REMINDER = "reminder"
+    const val SETTING = "setting"
+    val ALL = listOf(TASK, AGENDA, OCCURRENCE, HABIT, HABIT_LOG, REMINDER, SETTING)
+}
+
+sealed interface Rec {
+    val type: String
+    val id: String
+    val updatedAt: Long
+    val deviceId: String
+    val deleted: Boolean
+    fun stamped(updatedAt: Long, deviceId: String): Rec
+    fun withDeleted(deleted: Boolean): Rec
+}
+
+@Serializable
+data class Task(
+    override val id: String,
+    override val updatedAt: Long = 0,
+    override val deviceId: String = "",
+    override val deleted: Boolean = false,
+    val title: String,
+    val notes: String = "",
+    val parentId: String? = null,
+    val done: Boolean = false,
+    val completedAt: Long? = null,
+    val sortKey: String,
+    val tags: List<String> = emptyList(),
+    val createdAt: Long = 0,
+    override val type: String = RecordType.TASK,
+) : Rec {
+    override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
+    override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
+}
+
+@Serializable
+data class Repeat(
+    val freq: String, // daily | weekly | monthly | yearly
+    val interval: Int = 1,
+    val weekdays: List<Int> = emptyList(),
+    val monthMode: String = "dayOfMonth", // dayOfMonth | nthWeekday
+    val until: String? = null,
+    val count: Int? = null,
+)
+
+@Serializable
+data class AgendaItem(
+    override val id: String,
+    override val updatedAt: Long = 0,
+    override val deviceId: String = "",
+    override val deleted: Boolean = false,
+    val date: String,
+    val start: String? = null,
+    val end: String? = null,
+    val title: String,
+    val notes: String = "",
+    val done: Boolean = false,
+    val completedOn: String? = null,
+    val rollover: Boolean = true,
+    val taskId: String? = null,
+    val sortKey: String = "a0",
+    val repeat: Repeat? = null,
+    override val type: String = RecordType.AGENDA,
+) : Rec {
+    override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
+    override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
+}
+
+@Serializable
+data class Occurrence(
+    override val id: String,
+    override val updatedAt: Long = 0,
+    override val deviceId: String = "",
+    override val deleted: Boolean = false,
+    val seriesId: String,
+    val originalDate: String,
+    val cancelled: Boolean = false,
+    val done: Boolean = false,
+    val completedOn: String? = null,
+    val date: String? = null,
+    val start: String? = null,
+    val end: String? = null,
+    val title: String? = null,
+    val notes: String? = null,
+    override val type: String = RecordType.OCCURRENCE,
+) : Rec {
+    override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
+    override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
+}
+
+@Serializable
+data class Habit(
+    override val id: String,
+    override val updatedAt: Long = 0,
+    override val deviceId: String = "",
+    override val deleted: Boolean = false,
+    val title: String,
+    val target: Int = 1,
+    val period: String = "week", // week | month
+    val archived: Boolean = false,
+    val sortKey: String = "a0",
+    val createdAt: Long = 0,
+    override val type: String = RecordType.HABIT,
+) : Rec {
+    override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
+    override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
+}
+
+@Serializable
+data class HabitLog(
+    override val id: String,
+    override val updatedAt: Long = 0,
+    override val deviceId: String = "",
+    override val deleted: Boolean = false,
+    val habitId: String,
+    val date: String,
+    val note: String = "",
+    override val type: String = RecordType.HABIT_LOG,
+) : Rec {
+    override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
+    override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
+}
+
+@Serializable
+data class Reminder(
+    override val id: String,
+    override val updatedAt: Long = 0,
+    override val deviceId: String = "",
+    override val deleted: Boolean = false,
+    val itemId: String,
+    val offsetMinutes: Int? = null,
+    val atTime: String? = null,
+    val devices: List<String> = listOf("android", "web"),
+    override val type: String = RecordType.REMINDER,
+) : Rec {
+    override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
+    override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
+}
+
+@Serializable
+data class Setting(
+    override val id: String,
+    override val updatedAt: Long = 0,
+    override val deviceId: String = "",
+    override val deleted: Boolean = false,
+    val value: JsonElement = JsonNull,
+    override val type: String = RecordType.SETTING,
+) : Rec {
+    override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
+    override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
+}
+
+fun occurrenceId(seriesId: String, originalDate: String) = "$seriesId:$originalDate"
+fun habitLogId(habitId: String, date: String) = "$habitId:$date"
+
+/** Last-write-wins: newer updatedAt wins; ties go to the larger deviceId. */
+fun wins(incomingUpdatedAt: Long, incomingDevice: String, stored: Rec?): Boolean {
+    if (stored == null) return true
+    if (incomingUpdatedAt != stored.updatedAt) return incomingUpdatedAt > stored.updatedAt
+    return incomingDevice > stored.deviceId
+}
+
+fun wins(incoming: Rec, stored: Rec?) = wins(incoming.updatedAt, incoming.deviceId, stored)
