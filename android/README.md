@@ -10,7 +10,7 @@ Kotlin + Jetpack Compose + Room. minSdk 26, targetSdk 36.
 | `data/` | Room (`records` as JSON + `outbox`), `Repo` (in-memory snapshot, undo, LWW apply), device prefs |
 | `sync/` | `SyncClient` (spec/sync-protocol.md over `HttpURLConnection`), `SyncWorker` (every 15 min) |
 | `reminders/` | Exact alarms for the next 7 days, notification, reboot/time-change rescheduling |
-| `ui/` | Compose screens: Today, Todo, Agenda, Habits, Settings |
+| `ui/` | Compose screens: Today, Todo, Agenda, Habits, Settings; search on Todo and Agenda (top-bar icon) |
 
 Records are stored as the JSON the server sends. An edit merges the typed fields over that JSON,
 so fields added by a newer client survive a round trip through this one.

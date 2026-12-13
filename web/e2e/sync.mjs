@@ -90,6 +90,7 @@ await a.page.keyboard.press('g')
 await a.page.keyboard.press('g')
 await a.page.keyboard.press('d')
 await a.page.keyboard.press('d')
+await a.page.keyboard.press('y') // deletes ask first
 await syncNow(a.page)
 await syncNow(b.page)
 const afterDelete = await eventually(b.page, () => titles(b.page), (t) => t.join('|') === 'Call bank')
