@@ -1,6 +1,10 @@
 package app.planner.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +53,11 @@ fun Root(app: AppState) {
                         SyncStatus.IDLE -> t.done to "synced"
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if ((app.screen == Screen.TODO || app.screen == Screen.AGENDA) && !app.searching) {
+                            IconButton(onClick = { app.searching = true }) {
+                                Icon(painterResource(R.drawable.ic_search), if (app.screen == Screen.TODO) "Search todos" else "Search agenda", tint = t.muted)
+                            }
+                        }
                         Text("● $label", color = color, fontSize = 12.sp, fontFamily = Mono)
                         Spacer(Modifier.width(4.dp))
                         IconButton(onClick = { app.screen = Screen.SETTINGS }) {
@@ -80,16 +89,32 @@ fun Root(app: AppState) {
         },
         snackbarHost = { SnackbarHost(app.snackbar) },
     ) { pad: PaddingValues ->
-        Box(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad)) {
-            when (app.screen) {
+        Column(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad)) {
+            if (app.searching) {
+                BackHandler { app.closeSearch() }
+                SearchBar(
+                    query = app.query,
+                    onQuery = { app.query = it },
+                    placeholder = if (app.screen == Screen.TODO) "Search todos" else "Search agenda",
+                    onClose = { app.closeSearch() },
+                )
+            }
+            Box(Modifier.weight(1f)) { when (app.screen) {
                 Screen.TODAY -> TodayScreen(app)
                 Screen.TODO -> TodoScreen(app)
                 Screen.AGENDA -> AgendaScreen(app)
                 Screen.HABITS -> HabitsScreen(app)
                 Screen.SETTINGS -> SettingsScreen(app)
-            }
+            } }
         }
     }
     app.editing?.let { AgendaEditSheet(app, it) }
+    // a highlight from search fades after a moment
+    LaunchedEffect(app.highlight) {
+        if (app.highlight != null) {
+            delay(2_500)
+            app.highlight = null
+        }
+    }
     app.scopeAsk?.let { d -> ScopeDialog { d.complete(it) } }
 }

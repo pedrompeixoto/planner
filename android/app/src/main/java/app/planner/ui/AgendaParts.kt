@@ -172,8 +172,8 @@ fun HourGrid(
                     .width(laneW - 4.dp)
                     .height(maxOf(22.dp, HOUR * ((if (resizeDy != 0f) newEnd - st else en - st) / 60f) - 2.dp))
                     .clip(RoundedCornerShape(6.dp))
-                    .background(if (isNow) t.accentSoft else t.raised)
-                    .border(1.dp, if (dragging) t.accent else t.border, RoundedCornerShape(6.dp))
+                    .background(if (isNow || app.highlight == inst.key) t.accentSoft else t.raised)
+                    .border(1.dp, if (dragging || app.highlight == inst.key) t.accent else t.border, RoundedCornerShape(6.dp))
                     .pointerInputDrag(
                         key = inst.key,
                         onStart = { dragging = true; lastStep = 0; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
@@ -287,6 +287,7 @@ fun InstanceRow(
         modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .background(if (app.highlight == inst.key) t.accentSoft else androidx.compose.ui.graphics.Color.Transparent)
             .clickable { app.editing = inst.key }
             .padding(start = 4.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

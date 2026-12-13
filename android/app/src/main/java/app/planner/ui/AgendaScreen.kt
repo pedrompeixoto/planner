@@ -1,6 +1,11 @@
 package app.planner.ui
 
 import androidx.compose.foundation.background
+import app.planner.core.Search
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
@@ -108,6 +113,18 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
     val rowH = with(density) { 48.dp.toPx() }
     val gridPad = with(density) { 8.dp.toPx() }
 
+    // jump from search: scroll the highlighted entry into view
+    val scroll = rememberScrollState()
+    val rowY = remember { mutableStateMapOf<String, Float>() }
+    var gridY by remember { mutableStateOf<Float?>(null) }
+    val track = { key: String -> Modifier.onGloballyPositioned { rowY[key] = it.positionInParent().y } }
+    LaunchedEffect(app.highlight, gridY, day) {
+        val key = app.highlight ?: return@LaunchedEffect
+        val timed = day.timed.find { it.key == key }
+        val y = if (timed != null) gridY?.let { it + gridPad + (Dates.toMinutes(timed.start!!) - h0 * 60) / 60f * hourPx } else rowY[key]
+        if (y != null) scroll.animateScrollTo((y - hourPx * 2).roundToInt().coerceAtLeast(0))
+    }
+
     fun dropTarget(inst: Instance): Any? {
         val center = (rowTops[inst.key] ?: return null) + rowH / 2 + dy
         if (center > gridTop) {
@@ -133,15 +150,15 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = dragKey == null)) {
+    Column(Modifier.fillMaxSize().verticalScroll(scroll, enabled = dragKey == null)) {
         header()
         if (date == app.today && day.overdue.isNotEmpty()) {
             SectionTitle("Overdue", danger = true)
-            day.overdue.forEach { InstanceRow(app, it, "overdue") }
+            day.overdue.forEach { InstanceRow(app, it, "overdue", track(it.key)) }
         }
         if (date == app.today && day.carried.isNotEmpty()) {
             SectionTitle("Carried over")
-            day.carried.forEach { InstanceRow(app, it, "carried") }
+            day.carried.forEach { InstanceRow(app, it, "carried", track(it.key)) }
         }
         SectionTitle("Tasks")
         if (day.dayTasks.isEmpty()) Text("Nothing yet", color = t.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, bottom = 4.dp))
@@ -149,7 +166,7 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
             val dragging = dragKey == inst.key
             InstanceRow(
                 app, inst, "day",
-                Modifier
+                track(inst.key)
                     .zIndex(if (dragging) 5f else 0f)
                     .onGloballyPositioned { if (dragKey == null) rowTops[inst.key] = it.positionInRoot().y }
                     .graphicsLayer { if (dragging) { translationY = dy; shadowElevation = 16f } }
@@ -176,7 +193,7 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
             }
         }
         SectionTitle("Schedule")
-        Box(Modifier.onGloballyPositioned { if (dragKey == null) gridTop = it.positionInRoot().y }) {
+        Box(Modifier.onGloballyPositioned { gridY = it.positionInParent().y; if (dragKey == null) gridTop = it.positionInRoot().y }) {
             HourGrid(
                 app, day, date, nowMinute,
                 onDropToTasks = { inst -> app.editInst(inst, Patch(time = null to null), "made a day task") },
@@ -188,6 +205,10 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
 
 @Composable
 fun AgendaScreen(app: AppState) {
+    if (app.searching) {
+        AgendaSearch(app)
+        return
+    }
     val t = LocalTokens.current
     val base = remember { app.today }
     val center = 10_000
@@ -303,4 +324,61 @@ fun toggleHabit(app: AppState, habitId: String, date: String) {
     val cur = app.repo.state.value.habitLogs[id]
     val log = if (cur == null) HabitLog(id = id, habitId = habitId, date = date) else cur.copy(deleted = !cur.deleted)
     app.repo.commit(listOf(log), if (log.deleted) "unlogged" else "logged")
+}
+
+/** Agenda search: matching entries across all dates; tap opens that day with the entry highlighted. */
+@Composable
+private fun AgendaSearch(app: AppState) {
+    val t = LocalTokens.current
+    val snap by app.repo.state.collectAsState()
+    val result = remember(snap.agenda, snap.occurrences, app.query, app.today) {
+        Search.agenda(snap.agenda.values, Agenda.indexOccurrences(snap.occurrences.values), app.query, app.today)
+    }
+    if (app.query.isBlank()) {
+        Text("Type to search titles and notes", color = t.muted, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
+        return
+    }
+    if (result.hits.isEmpty()) {
+        Text("No matches", color = t.muted, modifier = Modifier.padding(16.dp))
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize()) {
+        result.hits.forEachIndexed { i, hit ->
+            val inst = hit.instance
+            val past = inst.date < app.today
+            if (i == 0 || past != (result.hits[i - 1].instance.date < app.today)) {
+                item(key = "section-$past") { SectionTitle(if (past) "Past" else "Upcoming") }
+            }
+            item(key = inst.key + "@" + inst.date) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            app.closeSearch()
+                            app.agendaDate = inst.date
+                            app.highlight = inst.key
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    val d = Dates.parse(inst.date)
+                    Text(
+                        d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) + " " + d.dayOfMonth + " " +
+                            d.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()) +
+                            (if (d.year != Dates.parse(app.today).year) " " + d.year else "") +
+                            (inst.start?.let { " · $it" } ?: ""),
+                        color = if (past) t.muted else t.accent, fontSize = 12.sp, fontFamily = Mono,
+                    )
+                    Text(
+                        inst.title + if (hit.repeating) "  ↻" else "",
+                        color = if (inst.done || past) t.muted else t.text,
+                        textDecoration = if (inst.done) TextDecoration.LineThrough else null,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        if (result.total > result.hits.size) item(key = "more") {
+            Text("+${result.total - result.hits.size} more — keep typing", color = t.muted, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
+        }
+    }
 }

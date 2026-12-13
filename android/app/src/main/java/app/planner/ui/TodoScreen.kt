@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.planner.core.Dates
+import app.planner.core.Search
 import app.planner.core.Row as TreeRow
 import app.planner.core.SortKey
 import app.planner.core.Task
@@ -84,8 +86,13 @@ fun TodoScreen(app: AppState) {
     val tree = remember(snap.tasks, folded, showDone, dayStart) {
         Tree.build(snap.tasks.values, folded) { showDone || !it.done || (it.completedAt ?: 0) >= dayStart }
     }
-    val rows = tree.rows
+    // search: the whole tree (nothing folded, completed included), filtered to matches + their parents
+    val fullTree = remember(snap.tasks) { Tree.build(snap.tasks.values, emptySet()) { true } }
+    val found = remember(fullTree, app.query, app.searching) { if (app.searching) Search.todo(fullTree, app.query) else null }
+    val rows = found?.rows ?: tree.rows
+    val rowsNow by rememberUpdatedState(rows)
     var editing by remember { mutableStateOf<String?>(null) }
+    var lastOpened by remember { mutableStateOf<String?>(null) }
     val density = LocalDensity.current
     val rowPx = with(density) { ROW.toPx() }
     val indentPx = with(density) { INDENT.toPx() }
@@ -185,8 +192,25 @@ fun TodoScreen(app: AppState) {
         )
     }
 
+    // closing the search: back to the full list, at the last task opened from the results
+    LaunchedEffect(app.searching) {
+        val id = lastOpened
+        if (app.searching || id == null) return@LaunchedEffect
+        lastOpened = null
+        val anc = HashSet<String>()
+        var p = tree.parentOf[id]
+        while (!p.isNullOrEmpty()) { anc.add(p); p = tree.parentOf[p] }
+        if (folded.any { it in anc }) { folded = folded - anc; app.repo.prefs.folded = folded }
+        delay(50) // let the unfolded list compose
+        val i = rowsNow.indexOfFirst { it.task.id == id }
+        if (i >= 0) { list.scrollToItem(maxOf(0, i - 3)); app.highlight = id }
+    }
+
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (found != null) Text(
+            if (app.query.isBlank()) "Type to search titles and notes" else "${found.matched.size} match" + (if (found.matched.size == 1) "" else "es"),
+            color = t.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        ) else Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${rows.count { !it.task.done }} open", color = t.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
             TextButton(onClick = { showDone = !showDone }) { Text(if (showDone) "Hide completed" else "Show completed", fontSize = 12.sp) }
             TextButton(onClick = {
@@ -198,6 +222,7 @@ fun TodoScreen(app: AppState) {
             Modifier.weight(1f).pointerInput(tree) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { at ->
+                        if (found != null) return@detectDragGesturesAfterLongPress // no drag while filtering
                         val i = floor((at.y + scrollPx()) / rowPx).toInt()
                         if (i !in rows.indices) return@detectDragGesturesAfterLongPress
                         var end = i + 1
@@ -258,7 +283,9 @@ fun TodoScreen(app: AppState) {
                         TodoRow(
                             row = row,
                             dragging = inBlock,
-                            onTap = { editing = row.task.id },
+                            dim = found != null && row.task.id !in found.matched,
+                            highlight = app.highlight == row.task.id,
+                            onTap = { editing = row.task.id; if (found != null) lastOpened = row.task.id },
                             onToggle = { toggle(row.task) },
                             onFold = {
                                 folded = if (row.task.id in folded) folded - row.task.id else folded + row.task.id
@@ -286,9 +313,10 @@ fun TodoScreen(app: AppState) {
                     )
                 }
             }
-            if (rows.isEmpty()) Text("No tasks. Add one below.", color = t.muted, modifier = Modifier.align(Alignment.Center))
+            if (rows.isEmpty() && found != null && app.query.isNotBlank()) Text("No matches", color = t.muted, modifier = Modifier.align(Alignment.Center))
+            else if (rows.isEmpty() && found == null) Text("No tasks. Add one below.", color = t.muted, modifier = Modifier.align(Alignment.Center))
         }
-        QuickAddBar("Add a task") { add(it, null) }
+        if (found == null) QuickAddBar("Add a task") { add(it, null) }
     }
 
     editing?.let { id ->
@@ -302,6 +330,8 @@ fun TodoScreen(app: AppState) {
 private fun TodoRow(
     row: TreeRow,
     dragging: Boolean,
+    dim: Boolean,
+    highlight: Boolean,
     onTap: () -> Unit,
     onToggle: () -> Unit,
     onFold: () -> Unit,
@@ -311,7 +341,7 @@ private fun TodoRow(
         Modifier
             .fillMaxWidth()
             .height(ROW)
-            .background(if (dragging) t.raised else t.bg)
+            .background(if (dragging) t.raised else if (highlight) t.accentSoft.compositeOver(t.bg) else t.bg) // opaque: the swipe layer sits below
             .clickable(onClick = onTap)
             .padding(start = 4.dp + INDENT * row.depth, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -325,7 +355,7 @@ private fun TodoRow(
             Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            color = if (row.task.done) t.muted else t.text,
+            color = if (row.task.done || dim) t.muted else t.text,
             textDecoration = if (row.task.done) TextDecoration.LineThrough else null,
         )
         if (row.childCount > 0) Text("${row.doneCount}/${row.childCount}", color = t.muted, fontSize = 12.sp, fontFamily = Mono)

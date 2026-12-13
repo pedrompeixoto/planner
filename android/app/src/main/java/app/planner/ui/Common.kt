@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,5 +98,29 @@ fun ScopeDialog(onPick: (Scope?) -> Unit) {
             }
         },
         dismissButton = { TextButton(onClick = { onPick(null) }) { Text("Cancel") } },
+    )
+}
+
+/** Search field under the top bar; keyboard opens with it. */
+@Composable
+fun SearchBar(query: String, onQuery: (String) -> Unit, placeholder: String, onClose: () -> Unit) {
+    val t = LocalTokens.current
+    val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
+    androidx.compose.material3.TextField(
+        value = query,
+        onValueChange = onQuery,
+        placeholder = { Text(placeholder, color = t.muted) },
+        singleLine = true,
+        leadingIcon = { androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(app.planner.R.drawable.ic_search), null, tint = t.muted) },
+        trailingIcon = { TextButton(onClick = onClose) { Text("✕", color = t.muted, fontSize = 16.sp) } },
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).focusRequester(focus),
+        shape = RoundedCornerShape(12.dp),
+        colors = androidx.compose.material3.TextFieldDefaults.colors(
+            focusedContainerColor = t.surface, unfocusedContainerColor = t.surface,
+            focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+            unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent, cursorColor = t.accent,
+        ),
     )
 }

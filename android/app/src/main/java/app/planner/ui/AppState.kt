@@ -28,7 +28,24 @@ enum class Screen(val label: String) { TODAY("Today"), TODO("Todo"), AGENDA("Age
 /** UI-level state and actions shared by the screens. */
 class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) {
     val snackbar = SnackbarHostState()
-    var screen by mutableStateOf(Screen.TODAY)
+    private var _screen by mutableStateOf(Screen.TODAY)
+    var screen: Screen
+        get() = _screen
+        set(v) {
+            if (v != _screen) { searching = false; query = "" }
+            _screen = v
+        }
+
+    /** per-screen search (Todo, Agenda) */
+    var searching by mutableStateOf(false)
+    var query by mutableStateOf("")
+    /** an entry or task to highlight briefly after jumping to it from search */
+    var highlight by mutableStateOf<String?>(null)
+
+    fun closeSearch() {
+        searching = false
+        query = ""
+    }
     var today by mutableStateOf(Dates.today())
     var agendaDate by mutableStateOf(Dates.today())
     var scopeAsk by mutableStateOf<CompletableDeferred<Scope?>?>(null)
