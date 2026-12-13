@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.planner.core.Dates
+import app.planner.core.DeleteText
 import app.planner.core.Search
 import app.planner.core.Row as TreeRow
 import app.planner.core.SortKey
@@ -67,6 +68,7 @@ import java.time.ZoneId
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val ROW = 48.dp
 private val INDENT = 24.dp
@@ -178,8 +180,9 @@ fun TodoScreen(app: AppState) {
         app.repo.commit(listOf(task.copy(done = done, completedAt = if (done) app.repo.now() else null)), if (done) "done" else "not done")
     }
 
-    fun delete(task: Task) {
+    fun delete(task: Task) = app.scope.launch {
         val ids = tree.subtree(task.id)
+        if (app.confirmDelete(DeleteText.task(task.title, ids.size)) != AppState.Answer.CONFIRM) return@launch
         app.commit(ids.mapNotNull { snap.tasks[it]?.copy(deleted = true) }, if (ids.size > 1) "deleted ${ids.size} tasks" else "deleted")
     }
 
@@ -256,7 +259,7 @@ fun TodoScreen(app: AppState) {
                     val inBlock = dragId != null && index in dragIndex until blockEnd
                     val rowState by rememberUpdatedState(row)
                     val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
-                        if (v == SwipeToDismissBoxValue.EndToStart) { delete(rowState.task); true }
+                        if (v == SwipeToDismissBoxValue.EndToStart) { delete(rowState.task); false }
                         else if (v == SwipeToDismissBoxValue.StartToEnd) { toggle(rowState.task); false } else false
                     })
                     SwipeToDismissBox(

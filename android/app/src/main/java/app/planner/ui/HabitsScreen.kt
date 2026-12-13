@@ -39,10 +39,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.planner.core.Dates
+import app.planner.core.DeleteText
 import app.planner.core.Habit
 import app.planner.core.Habits
 import app.planner.core.SortKey
 import app.planner.core.uuidv7
+import kotlinx.coroutines.launch
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -154,7 +156,17 @@ private fun HabitSheet(app: AppState, h: Habit, onClose: () -> Unit) {
                 FilterChip(period == "month", { period = "month" }, { Text("month") })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onClose(); app.commit(listOf(h.copy(deleted = true)), "deleted habit") }) { Text("Delete", color = t.danger) }
+                OutlinedButton(onClick = {
+                    onClose()
+                    app.scope.launch {
+                        val logs = app.repo.state.value.habitLogs.values.count { it.habitId == h.id && !it.deleted }
+                        when (app.confirmDelete(DeleteText.habit(h.title, logs), alt = if (h.archived) null else "Archive instead")) {
+                            AppState.Answer.CONFIRM -> app.commit(listOf(h.copy(deleted = true)), "deleted habit")
+                            AppState.Answer.ALT -> app.commit(listOf(h.copy(archived = true)), "archived")
+                            AppState.Answer.CANCEL -> {}
+                        }
+                    }
+                }) { Text("Delete", color = t.danger) }
                 OutlinedButton(onClick = { save { it.copy(archived = !h.archived) } }) { Text(if (h.archived) "Unarchive" else "Archive") }
                 Spacer(Modifier.weight(1f))
                 Button(onClick = { save() }) { Text("Save") }

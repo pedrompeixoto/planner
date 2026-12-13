@@ -68,6 +68,8 @@ data class Snapshot(
 
     val rolloverDefault: Boolean
         get() = (settings["rolloverDefault"]?.takeIf { !it.deleted }?.value as? JsonPrimitive)?.booleanOrNull ?: true
+    val confirmDelete: Boolean
+        get() = (settings["confirmDelete"]?.takeIf { !it.deleted }?.value as? JsonPrimitive)?.booleanOrNull ?: true
     val dayStartHour: Int get() = (settings["dayStartHour"]?.value as? JsonPrimitive)?.content?.toIntOrNull() ?: 6
     val dayEndHour: Int get() = (settings["dayEndHour"]?.value as? JsonPrimitive)?.content?.toIntOrNull() ?: 23
     val timeZone: String? get() = (settings["timeZone"]?.takeIf { !it.deleted }?.value as? JsonPrimitive)?.content

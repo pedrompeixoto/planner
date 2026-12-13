@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.planner.core.AgendaItem
 import app.planner.core.AgendaOps
+import app.planner.core.DeleteText
 import app.planner.core.Dates
 import app.planner.core.Instance
 import app.planner.core.Patch
@@ -49,6 +50,21 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
     var today by mutableStateOf(Dates.today())
     var agendaDate by mutableStateOf(Dates.today())
     var scopeAsk by mutableStateOf<CompletableDeferred<Scope?>?>(null)
+    /** set while the scope dialog asks about a delete: the entry's title */
+    var scopeDeleting by mutableStateOf<String?>(null)
+    var confirmAsk by mutableStateOf<ConfirmAsk?>(null)
+
+    /** A delete question; `alt` adds a third choice (habits: "Archive instead"). */
+    class ConfirmAsk(val text: String, val alt: String?, val answer: CompletableDeferred<Answer>)
+    enum class Answer { CANCEL, CONFIRM, ALT }
+
+    /** Asks if the confirmDelete setting is on; otherwise confirms at once. */
+    suspend fun confirmDelete(text: String, alt: String? = null): Answer {
+        if (!repo.state.value.confirmDelete) return Answer.CONFIRM
+        val d = CompletableDeferred<Answer>()
+        confirmAsk = ConfirmAsk(text, alt, d)
+        return d.await().also { confirmAsk = null }
+    }
     var editing by mutableStateOf<String?>(null) // agenda instance key
     var trueBlack by mutableStateOf(repo.prefs.trueBlack)
 
@@ -75,9 +91,10 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
         snackbar.showSnackbar(text, duration = SnackbarDuration.Short)
     }
 
-    suspend fun askScope(inst: Instance, patch: Patch? = null): Scope? {
+    suspend fun askScope(inst: Instance, patch: Patch? = null, deleting: Boolean = false): Scope? {
         if (!inst.isOccurrence) return Scope.ALL
         val d = CompletableDeferred<Scope?>()
+        scopeDeleting = if (deleting) inst.title else null
         scopeAsk = d
         val s = d.await()
         scopeAsk = null
@@ -93,8 +110,10 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
         commit(AgendaOps.edit(repo.ops, inst, patch, s), label)
     }
 
+    /** Repeating: the scope dialog is the question; otherwise asks first (setting). */
     fun deleteInst(inst: Instance) = scope.launch {
-        val s = askScope(inst) ?: return@launch
+        if (!inst.isOccurrence && confirmDelete(DeleteText.entry(inst.title)) != Answer.CONFIRM) return@launch
+        val s = askScope(inst, deleting = true) ?: return@launch
         commit(AgendaOps.delete(repo.ops, inst, s), "deleted")
     }
 

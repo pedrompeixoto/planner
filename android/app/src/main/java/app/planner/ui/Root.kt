@@ -116,5 +116,6 @@ fun Root(app: AppState) {
             app.highlight = null
         }
     }
-    app.scopeAsk?.let { d -> ScopeDialog { d.complete(it) } }
+    app.scopeAsk?.let { d -> ScopeDialog(app.scopeDeleting) { d.complete(it) } }
+    app.confirmAsk?.let { c -> ConfirmDialog(c.text, c.alt) { c.answer.complete(it) } }
 }

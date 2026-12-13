@@ -164,6 +164,8 @@ fun HourGrid(
             val aboveGrid = dragging && isAbove(inst)
             val laneW = (width - 60.dp) / lane.of
             val isNow = date == app.today && nowMinute in st until en
+            val blockH = maxOf(22.dp, HOUR * ((en - st) / 60f) - 2.dp)
+            val shortBlock = blockH < 40.dp
             Column(
                 Modifier
                     .zIndex(if (dragging) 5f else 1f)
@@ -224,10 +226,11 @@ fun HourGrid(
             if (!dragging) Box(
                 Modifier
                     .zIndex(6f)
-                    .offset(x = 56.dp + laneW * lane.lane, y = HOUR * ((en - h0 * 60) / 60f) - 14.dp)
+                    // from the block's drawn bottom; a short block keeps most of itself for taps
+                    .offset(x = 56.dp + laneW * lane.lane, y = HOUR * ((st - h0 * 60) / 60f) + blockH - if (shortBlock) 5.dp else 14.dp)
                     .offset { IntOffset(0, resizeDy.roundToInt().coerceAtLeast(-(((en - st - 15) / 60f) * hourPx).roundToInt())) }
                     .width(laneW - 4.dp)
-                    .height(16.dp)
+                    .height(if (shortBlock) 10.dp else 16.dp)
                     .pointerInputResize(
                         key = inst.key,
                         onDrag = { d ->

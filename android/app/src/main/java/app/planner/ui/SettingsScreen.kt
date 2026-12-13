@@ -93,6 +93,10 @@ fun SettingsScreen(app: AppState) {
             Text("New day tasks roll over by default", Modifier.weight(1f))
             Switch(snap.rolloverDefault, { setting("rolloverDefault", JsonPrimitive(it)) })
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Ask before deleting", Modifier.weight(1f))
+            Switch(snap.confirmDelete, { setting("confirmDelete", JsonPrimitive(it)) })
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Grid starts at %02d:00".format(snap.dayStartHour), Modifier.weight(1f))
             OutlinedButton(onClick = { setting("dayStartHour", JsonPrimitive((snap.dayStartHour - 1).coerceAtLeast(0))) }) { Text("−") }

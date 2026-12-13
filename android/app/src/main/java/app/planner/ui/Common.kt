@@ -83,13 +83,13 @@ fun Badge(text: String, danger: Boolean = false) {
 
 fun dots(n: Int, target: Int) = "●".repeat(minOf(n, target)) + "○".repeat(maxOf(0, target - n))
 
-/** "Repeating event — apply to: this / following / all". */
+/** "Repeating event — apply to: this / following / all". When deleting it is also the confirmation. */
 @Composable
-fun ScopeDialog(onPick: (Scope?) -> Unit) {
+fun ScopeDialog(deleting: String? = null, onPick: (Scope?) -> Unit) {
     AlertDialog(
         onDismissRequest = { onPick(null) },
-        title = { Text("Repeating event") },
-        text = { Text("Apply this change to:") },
+        title = { Text(if (deleting != null) "Delete repeating event" else "Repeating event") },
+        text = { Text(if (deleting != null) "Delete \"$deleting\":" else "Apply this change to:") },
         confirmButton = {
             Row {
                 TextButton(onClick = { onPick(Scope.THIS) }) { Text("This") }
@@ -98,6 +98,23 @@ fun ScopeDialog(onPick: (Scope?) -> Unit) {
             }
         },
         dismissButton = { TextButton(onClick = { onPick(null) }) { Text("Cancel") } },
+    )
+}
+
+/** "Delete …?" with Delete / Cancel, and an optional third choice. */
+@Composable
+fun ConfirmDialog(text: String, alt: String?, onAnswer: (AppState.Answer) -> Unit) {
+    val t = LocalTokens.current
+    AlertDialog(
+        onDismissRequest = { onAnswer(AppState.Answer.CANCEL) },
+        text = { Text(text, fontSize = 16.sp) },
+        confirmButton = {
+            Row {
+                if (alt != null) TextButton(onClick = { onAnswer(AppState.Answer.ALT) }) { Text(alt) }
+                TextButton(onClick = { onAnswer(AppState.Answer.CONFIRM) }) { Text("Delete", color = t.danger) }
+            }
+        },
+        dismissButton = { TextButton(onClick = { onAnswer(AppState.Answer.CANCEL) }) { Text("Cancel") } },
     )
 }
 
