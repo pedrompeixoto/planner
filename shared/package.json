@@ -1,0 +1,17 @@
+{
+  "name": "@planner/shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  }
+}
