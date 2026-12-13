@@ -1,0 +1,242 @@
+# Data model
+
+All synced entities share the same envelope, so the server can store them generically.
+
+## Conventions
+
+| Kind | Format | Example |
+|---|---|---|
+| Id | UUIDv7 string, generated on the client | `0193b6e2-…` |
+| Local date | `YYYY-MM-DD`, no time zone | `2026-12-14` |
+| Local time | `HH:MM`, 24h | `09:30` |
+| Timestamp | Unix epoch milliseconds (UTC) | `1765700000000` |
+| Ordering | `sortKey`: fractional index string (insert between two items without rewriting siblings) | `"a0"`, `"a0V"` |
+
+Week starts on **Monday**. Week/month boundaries use the device's local time zone.
+
+## Envelope (every synced record)
+
+```ts
+interface Envelope {
+  type: 'task' | 'agenda' | 'occurrence' | 'habit' | 'habitLog' | 'reminder' | 'setting'
+  id: string
+  updatedAt: number   // epoch ms, client clock corrected by server offset (see sync-protocol.md)
+  deviceId: string    // device that made the last change
+  deleted: boolean    // tombstone; records are never hard-deleted by clients
+}
+```
+
+## Task — the long todo list
+
+```ts
+interface Task extends Envelope {
+  type: 'task'
+  title: string
+  notes: string
+  parentId: string | null      // a "goal" is any task that has children
+  done: boolean
+  completedAt: number | null
+  sortKey: string              // order among siblings
+  tags: string[]
+  createdAt: number
+}
+```
+
+- Goal progress = done children ÷ all non-deleted children (direct children only).
+- Completing a goal does not auto-complete children, and vice versa.
+- Deleting a task tombstones its whole subtree.
+
+## AgendaItem — hour grid entries and day tasks
+
+```ts
+interface AgendaItem extends Envelope {
+  type: 'agenda'
+  date: string                 // YYYY-MM-DD the item was planned for
+  start: string | null         // HH:MM; set → timed entry in the hour grid
+  end: string | null           // HH:MM; only when start is set
+  title: string
+  notes: string
+  done: boolean
+  completedOn: string | null   // YYYY-MM-DD the user marked it done
+  rollover: boolean            // only meaningful for day tasks (start == null)
+  taskId: string | null        // optional link to a Task from the long list
+  sortKey: string              // order among the day's untimed tasks
+  repeat: Repeat | null        // set → this item is a recurring series; `date` is the first occurrence
+}
+```
+
+### What shows on day `D`
+
+Let `today` be the current local date.
+
+| Section | Rule |
+|---|---|
+| Hour grid | `date == D && start != null` |
+| Day tasks | `date == D && start == null` (done items: where `completedOn == D` or `date == D`) |
+| Carried over *(only when D == today)* | `start == null && !done && rollover && date < today` |
+| Overdue *(only when D == today)* | `start == null && !done && !rollover && date < today` |
+
+- Rollover is **computed, not stored**: nothing rewrites `date` at midnight, so no daily sync churn.
+- Timed entries never roll over or become overdue.
+- A rolled-over task completed today shows as done on today (`completedOn == today`).
+- New day tasks take `rollover` from the `rolloverDefault` setting; the user can toggle it when creating or editing.
+- Recurring items take part through their computed occurrences (next section).
+
+## Recurring events
+
+Both timed entries ("Team meeting, Mondays 09:00") and day tasks ("Take out trash, every
+Tuesday") can repeat. A series is **one** `AgendaItem` with `repeat` set. Occurrences are
+**computed** for the visible range, never stored, so a daily event costs one record forever.
+
+```ts
+interface Repeat {
+  freq: 'daily' | 'weekly' | 'monthly' | 'yearly'
+  interval: number             // every N days/weeks/…; 1 = every
+  weekdays: number[]           // weekly only: 1 = Mon … 7 = Sun; e.g. [1, 3] = Mon + Wed
+  monthMode: 'dayOfMonth' | 'nthWeekday'   // monthly: "on the 14th" or "2nd Monday"
+  until: string | null         // last possible date, inclusive
+  count: number | null         // or: stop after N occurrences (until and count are exclusive)
+}
+```
+
+| Example | Repeat |
+|---|---|
+| Every day | `daily`, interval 1 |
+| Weekdays | `weekly`, weekdays `[1,2,3,4,5]` |
+| Mon + Wed + Fri | `weekly`, weekdays `[1,3,5]` |
+| Every 2 weeks on Thursday | `weekly`, interval 2, weekdays `[4]` |
+| Monthly on the 14th | `monthly`, `dayOfMonth` (months without that day are skipped) |
+| Last Friday of the month | `monthly`, `nthWeekday` from the first date (the 4th or 5th Friday → "last") |
+| Birthday | `yearly` (29 Feb → 28 Feb in other years) |
+
+A subset of iCalendar RRULE, so an iCal import/export can map onto it later.
+
+### Occurrence — changes to one date of a series
+
+```ts
+interface Occurrence extends Envelope {
+  type: 'occurrence'
+  id: string                   // deterministic: `${seriesId}:${originalDate}`
+  seriesId: string
+  originalDate: string         // the date the rule produced
+  cancelled: boolean           // "delete this event only"
+  done: boolean
+  completedOn: string | null
+  // overrides; null = use the series value
+  date: string | null          // moved to another day
+  start: string | null
+  end: string | null
+  title: string | null
+  notes: string | null
+}
+```
+
+- An occurrence record exists only when that date differs from the series (done, moved,
+  renamed, cancelled). Deterministic ids keep two devices from creating duplicates.
+- To show day `D`: expand every series overlapping `D`, apply its occurrence records, and
+  add occurrences moved *into* `D` from another day.
+
+### Editing a recurring item
+
+Every edit, drag or delete on an occurrence asks for the scope:
+
+| Scope | What changes |
+|---|---|
+| **This event** | Writes or updates its `Occurrence` |
+| **This and following** | Ends the series the day before (`until`) and creates a new series from this date with the change |
+| **All events** | Updates the series; occurrence overrides of the changed fields are kept |
+
+Completing an occurrence is always "this event" and doesn't ask.
+
+### Recurring day tasks: rollover and overdue
+
+Only the **most recent** missed occurrence carries over or shows as overdue; older missed ones
+count as skipped. Missing a daily task for a week leaves one item on Today, not seven.
+
+### Recurring events vs habits
+
+A recurring event is a **fixed schedule** ("gym class Mon + Wed 18:00"). A habit is a **count
+in any days** ("gym 3× a week, whenever"). Both exist; nothing links them automatically.
+
+## Habit — recurring goals
+
+```ts
+interface Habit extends Envelope {
+  type: 'habit'
+  title: string
+  target: number               // e.g. 3
+  period: 'week' | 'month'     // e.g. 3 per week
+  archived: boolean
+  sortKey: string
+  createdAt: number
+}
+```
+
+## HabitLog — "I did it on this day"
+
+```ts
+interface HabitLog extends Envelope {
+  type: 'habitLog'
+  id: string                   // deterministic: `${habitId}:${date}`
+  habitId: string
+  date: string                 // YYYY-MM-DD
+  note: string
+}
+```
+
+- **At most one log per habit per day.** The deterministic id means two devices logging
+  the same day converge on one record instead of duplicating.
+- Toggling off sets `deleted = true`; toggling on again sets `deleted = false`.
+- Progress = non-deleted logs with `date` inside the current period ÷ `target`.
+  Shown as `Gym ●●○ 2/3`. Exceeding the target is allowed (`4/3`).
+- Streak = consecutive past periods where the target was met.
+
+## Reminder
+
+```ts
+interface Reminder extends Envelope {
+  type: 'reminder'
+  itemId: string               // an AgendaItem (single or series)
+  offsetMinutes: number | null // timed entries: minutes before start (0 = at start)
+  atTime: string | null        // day tasks: HH:MM on the task's day
+  devices: ('android' | 'web')[]
+}
+```
+
+- Reminders attach to agenda items only. To be reminded of a Todo task, schedule it into the agenda.
+- Fire times are **computed** from the item, never stored, so moving or dragging an entry moves its
+  reminder automatically, and a recurring series reminds on every occurrence.
+- Default for a timed entry: `offsetMinutes = 0`.
+- Not fired for done, cancelled or deleted occurrences.
+- Android schedules exact alarms for the next 7 days of fire times, refreshed after each sync,
+  each fired alarm and each reboot.
+- The worker computes fire times with the same rules for Web Push (see sync-protocol.md).
+
+### Shared recurrence code
+
+Expanding repeats and computing fire times must give the same answer everywhere:
+
+- `shared/recurrence.ts`: used by the web app **and** the worker (both TypeScript).
+- `android/.../Recurrence.kt`: a port, checked against the same JSON test cases (`spec/recurrence-cases.json`).
+
+## Setting — synced preferences
+
+```ts
+interface Setting extends Envelope {
+  type: 'setting'
+  id: string                   // the key, e.g. 'rolloverDefault'
+  value: unknown               // JSON
+}
+```
+
+| Key | Type | Default |
+|---|---|---|
+| `rolloverDefault` | boolean | `true` |
+| `defaultReminderDevices` | `('android'\|'web')[]` | `['android','web']` |
+| `dayStartHour` / `dayEndHour` | number | `6` / `23` (hour grid range) |
+| `timeZone` | IANA name | device's zone on first run, e.g. `Europe/Lisbon` (the worker needs it to turn local times into push times) |
+
+## Device-local state (never synced)
+
+`deviceId`, `syncToken`, `serverUrl`, `syncCursor`, `clockOffset`, outbox of pending changes,
+UI state (folded goals, last screen, cursor position), per-device "receive reminders" toggle.
