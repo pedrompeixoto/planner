@@ -24,6 +24,7 @@ import {
   mode,
   screen,
   SCREENS,
+  confirmAsk,
   setCheatsheet,
   setLastSearch,
   setLine,
@@ -167,7 +168,16 @@ function StatusLine() {
         fallback={
           <>
             <span class="pending-keys">{keymap.pending()}</span>
-            <span class={'status-msg' + (message()?.error ? ' err' : '')}>{message()?.text ?? ''}</span>
+            <Show
+              when={confirmAsk()}
+              fallback={<span class={'status-msg' + (message()?.error ? ' err' : '')}>{message()?.text ?? ''}</span>}
+            >
+              {(c) => (
+                <span class="status-msg confirm">
+                  {c().text} <kbd>y</kbd>/<kbd>n</kbd>
+                </span>
+              )}
+            </Show>
           </>
         }
       >

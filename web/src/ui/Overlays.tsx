@@ -1,6 +1,6 @@
 import { For, onCleanup, onMount, Show } from 'solid-js'
 import { keymap } from '../keys/keymap'
-import { cheatsheet, scopeAsk, setCheatsheet, setScopeAsk } from './state'
+import { cheatsheet, confirmAsk, scopeAsk, setCheatsheet, setConfirmAsk, setScopeAsk } from './state'
 import type { Scope } from '../domain/agenda-ops'
 
 export function ScopePrompt() {
@@ -24,10 +24,27 @@ export function ScopePrompt() {
   })
   return (
     <div class="scope-prompt" role="dialog">
-      Repeating event — apply to: <b>this</b> <kbd>t</kbd> · <b>following</b> <kbd>f</kbd> · <b>all</b>{' '}
+      {scopeAsk()?.label ?? ''} <b>this</b> <kbd>t</kbd> · <b>following</b> <kbd>f</kbd> · <b>all</b>{' '}
       <kbd>a</kbd> · <span class="muted">Esc cancels</span>
     </div>
   )
+}
+
+/** While a y/n question is up, the next key answers it (capture phase, before the keymap). */
+export function ConfirmKeys() {
+  onMount(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return
+      e.preventDefault()
+      e.stopPropagation()
+      const a = confirmAsk()
+      setConfirmAsk(null)
+      a?.resolve(e.key === 'y' && !e.ctrlKey && !e.metaKey && !e.altKey)
+    }
+    window.addEventListener('keydown', onKey, true)
+    onCleanup(() => window.removeEventListener('keydown', onKey, true))
+  })
+  return null
 }
 
 export function Cheatsheet() {
@@ -84,6 +101,9 @@ export function Cheatsheet() {
 export function Overlays() {
   return (
     <>
+      <Show when={confirmAsk()}>
+        <ConfirmKeys />
+      </Show>
       <Show when={scopeAsk()}>
         <ScopePrompt />
       </Show>

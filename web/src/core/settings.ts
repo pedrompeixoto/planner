@@ -9,6 +9,8 @@ export interface Settings {
   dayStartHour: number
   dayEndHour: number
   timeZone: string
+  /** ask before every delete (y/n on the web, a dialog on Android) */
+  confirmDelete: boolean
 }
 
 const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -19,6 +21,7 @@ export const DEFAULTS: Settings = {
   dayStartHour: 6,
   dayEndHour: 23,
   timeZone: localZone(),
+  confirmDelete: true,
 }
 
 /** Tracked read. */

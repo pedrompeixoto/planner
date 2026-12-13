@@ -241,6 +241,7 @@ interface Setting extends Envelope {
 | `rolloverDefault` | boolean | `true` |
 | `defaultReminderDevices` | `('android'\|'web')[]` | `['android','web']` |
 | `dayStartHour` / `dayEndHour` | number | `6` / `23` (hour grid range) |
+| `confirmDelete` | boolean | `true` (ask before every delete: web `y/n`, Android dialog) |
 | `timeZone` | IANA name | device's zone on first run, e.g. `Europe/Lisbon` (the worker needs it to turn local times into push times) |
 
 ## Device-local state (never synced)

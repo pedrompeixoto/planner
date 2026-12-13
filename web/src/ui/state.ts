@@ -60,9 +60,17 @@ export function askText(label: string, initial = ''): Promise<string | null> {
 
 // ---- scope prompt for recurring items -----------------------------------------
 
-export const [scopeAsk, setScopeAsk] = createSignal<{ resolve: (s: Scope | null) => void } | null>(null)
-export function askScope(): Promise<Scope | null> {
-  return new Promise((resolve) => setScopeAsk({ resolve }))
+export const [scopeAsk, setScopeAsk] = createSignal<{ label: string; resolve: (s: Scope | null) => void } | null>(null)
+export function askScope(label = 'Repeating event — apply to:'): Promise<Scope | null> {
+  return new Promise((resolve) => setScopeAsk({ label, resolve }))
+}
+
+// ---- y/n confirmation (deletes) ----------------------------------------------------
+
+export const [confirmAsk, setConfirmAsk] = createSignal<{ text: string; resolve: (ok: boolean) => void } | null>(null)
+/** Status-line `text (y/n)`: only `y` says yes, any other key says no. */
+export function askConfirm(text: string): Promise<boolean> {
+  return new Promise((resolve) => setConfirmAsk({ text, resolve }))
 }
 
 // ---- overlays -----------------------------------------------------------------

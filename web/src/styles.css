@@ -229,6 +229,13 @@ code {
 .status-msg.err {
   color: var(--danger);
 }
+.status-msg.confirm {
+  color: var(--text);
+  font-weight: 600;
+}
+.status-msg.confirm kbd {
+  color: var(--danger);
+}
 .status-right {
   margin-left: auto;
   display: flex;

@@ -9,7 +9,8 @@ import { buildTree, indent, move, newPlacement, outdent, subtree, type Placement
 import { startTodoDrag } from '../ui/drag-todo'
 import { InlineEdit } from '../ui/InlineEdit'
 import { useScreenKeys, type ListApi } from '../ui/list'
-import { askText, editor, flash, folded, setDetails, setEditor, setFoldedRaw, showArchive } from '../ui/state'
+import { deleteTasksText } from '../ui/delete-text'
+import { askConfirm, askText, editor, flash, folded, setDetails, setEditor, setFoldedRaw, showArchive } from '../ui/state'
 
 export const ROW_H = 30
 const OVERSCAN = 10
@@ -146,11 +147,13 @@ export function Todo() {
     )
   }
 
-  function remove(count: number) {
+  async function remove(count: number) {
     const t = tree()
     const ids = new Set<string>()
-    for (const r of rows().slice(cursor(), cursor() + count)) for (const id of subtree(t, r.task.id)) ids.add(id)
+    const picked = rows().slice(cursor(), cursor() + count)
+    for (const r of picked) for (const id of subtree(t, r.task.id)) ids.add(id)
     if (!ids.size) return
+    if (setting('confirmDelete') && !(await askConfirm(deleteTasksText(picked.map((r) => r.task), ids.size)))) return
     store.commit(
       [...ids].map((id) => ({ ...t.byId.get(id)!, deleted: true })),
       'delete',

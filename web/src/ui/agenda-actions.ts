@@ -27,7 +27,8 @@ import {
   type Scope,
 } from '../domain/agenda-ops'
 import { formatReminder, parseQuickAdd, parseRepeat, parseReminder, parseTimeRange } from '../domain/quickadd'
-import { askScope, askText, flash } from './state'
+import { deleteEntriesText, deleteRepeatingLabel } from './delete-text'
+import { askConfirm, askScope, askText, flash } from './state'
 
 const STEP = 15
 
@@ -52,10 +53,21 @@ export function toggleInst(inst: Instance) {
   store.commit(toggleInstance(opsCtx, inst, today()), inst.done ? 'undone' : 'done')
 }
 
-export async function removeInst(inst: Instance) {
-  const scope = await scopeFor(inst)
-  if (!scope) return
-  store.commit(deleteInstance(opsCtx, inst, scope), 'delete')
+/** Asks first (setting confirmDelete): once for the plain entries, then a scope for each repeating one. */
+export async function removeInsts(insts: readonly Instance[]) {
+  const plain = insts.filter((i) => !isOccurrence(i))
+  const repeating = insts.filter((i) => isOccurrence(i))
+  if (plain.length && (!setting('confirmDelete') || (await askConfirm(deleteEntriesText(plain.map((i) => i.title)))))) {
+    store.commit(
+      plain.flatMap((i) => deleteInstance(opsCtx, i, 'all')),
+      'delete',
+    )
+    flash(plain.length > 1 ? `Deleted ${plain.length} entries (u to undo)` : 'Deleted (u to undo)')
+  }
+  for (const inst of repeating) {
+    const scope = await askScope(deleteRepeatingLabel(inst.title))
+    if (scope) store.commit(deleteInstance(opsCtx, inst, scope), 'delete')
+  }
 }
 
 /** Moves a timed entry by `minutes`, keeping its length. */

@@ -15,7 +15,9 @@ import { data } from '../core/derived'
 import { dots, formatShortDate, weekdayName } from '../ui/format'
 import { InlineEdit } from '../ui/InlineEdit'
 import { useScreenKeys, type ListApi } from '../ui/list'
-import { editor, flash, setEditor } from '../ui/state'
+import { setting } from '../core/settings'
+import { deleteHabitText } from '../ui/delete-text'
+import { askConfirm, editor, flash, setEditor } from '../ui/state'
 
 export function Habits() {
   const [day, setDay] = createSignal(today())
@@ -73,9 +75,13 @@ export function Habits() {
         },
       })
     },
-    remove: () => {
+    remove: async () => {
       const h = cur()
       if (!h) return
+      if (setting('confirmDelete')) {
+        const logs = [...store.map('habitLog').values()].filter((l) => l.habitId === h.id && !l.deleted).length
+        if (!(await askConfirm(deleteHabitText(h.title, logs)))) return
+      }
       store.commit([{ ...h, deleted: true }], 'delete habit')
       flash(`Deleted ${h.title} (u to undo)`)
     },

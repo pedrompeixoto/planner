@@ -24,7 +24,7 @@ import {
   editInst,
   editReminder,
   moveDays,
-  removeInst,
+  removeInsts,
   repeatCommand,
   resize,
   shiftTime,
@@ -185,11 +185,7 @@ export function createDayModel(date: Accessor<LocalDate>, setDate?: (d: LocalDat
   }
 
   function remove(count: number) {
-    const es = entries().slice(cursor(), cursor() + count)
-    // recurring items ask for a scope each; do them one by one
-    void (async () => {
-      for (const e of es) await removeInst(e.inst)
-    })()
+    void removeInsts(entries().slice(cursor(), cursor() + count).map((e) => e.inst))
   }
 
   function switchPane() {

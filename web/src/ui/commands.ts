@@ -79,13 +79,17 @@ def(['set'], (a) => {
     setSetting('rolloverDefault', v === 'rollover')
     return flash(`New day tasks ${v === 'rollover' ? 'roll over' : "don't roll over"}`)
   }
+  if (v === 'confirm' || v === 'noconfirm') {
+    setSetting('confirmDelete', v === 'confirm')
+    return flash(v === 'confirm' ? 'Deletes ask first (y/n)' : 'Deletes happen at once (u to undo)')
+  }
   const m = /^(daystart|dayend)=(\d+)$/.exec(v)
   if (m) {
     const h = Math.max(0, Math.min(24, +m[2]!))
     setSetting(m[1] === 'daystart' ? 'dayStartHour' : 'dayEndHour', h)
     return flash(`${m[1]} = ${h}`)
   }
-  flash('Usage: :set rollover | norollover | daystart=6 | dayend=23', true)
+  flash('Usage: :set rollover | norollover | confirm | noconfirm | daystart=6 | dayend=23', true)
 })
 
 def(['export'], () => exportJson())
