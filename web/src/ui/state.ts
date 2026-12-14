@@ -39,6 +39,8 @@ export interface Editor {
   placeholder?: string
   save: (text: string) => void
   cancel?: () => void
+  /** every keystroke's text, for live previews */
+  onInput?: (text: string) => void
 }
 export const [editor, setEditor] = createSignal<Editor | null>(null)
 

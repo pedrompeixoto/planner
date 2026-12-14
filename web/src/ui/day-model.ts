@@ -32,9 +32,10 @@ import {
   toggleRollover,
 } from './agenda-actions'
 import { matchesWords, queryWords } from '../domain/match'
+import { parseQuickAdd } from '../domain/quickadd'
 import { formatShortDate } from './format'
 import type { ListApi } from './list'
-import { flash, setDetails, setEditor } from './state'
+import { editor, flash, setDetails, setEditor } from './state'
 
 export type Section = 'timed' | 'overdue' | 'carried' | 'tasks'
 export interface Entry {
@@ -104,6 +105,17 @@ export function createDayModel(date: Accessor<LocalDate>, setDate?: (d: LocalDat
 
   // ---- new items -------------------------------------------------------------------
   const [draft, setDraft] = createSignal<Draft | null>(null)
+  const [draftText, setDraftText] = createSignal('')
+  /** a new entry being typed in the grid: its box, from the times typed so far */
+  const draftSlot = createMemo(() => {
+    const d = draft()
+    if (d?.pane !== 'grid' || editor()?.key !== 'draft') return null
+    const q = parseQuickAdd(draftText(), date())
+    if (!q.start) return null
+    const from = toMinutes(q.start)
+    const end = q.end ? toMinutes(q.end) : 0
+    return { from, to: end > from ? end : from + 60, title: q.title }
+  })
 
   function open(below: boolean) {
     const es = entries()
@@ -145,10 +157,12 @@ export function createDayModel(date: Accessor<LocalDate>, setDate?: (d: LocalDat
 
   function startDraft(d: Draft, prefill: string) {
     setDraft(d)
+    setDraftText(prefill)
     setEditor({
       key: 'draft',
       text: prefill,
       caret: 'end',
+      onInput: setDraftText,
       placeholder: '14:00 Title · 14-15:30 · !r !nr · @9:30 @-15 · *daily *mon,wed',
       save: (text) => {
         const d = draft()
@@ -300,6 +314,7 @@ export function createDayModel(date: Accessor<LocalDate>, setDate?: (d: LocalDat
     cursorKey,
     pane,
     draft,
+    draftSlot,
     api,
     bindings,
     commands,

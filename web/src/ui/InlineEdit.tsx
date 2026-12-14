@@ -27,6 +27,7 @@ export function InlineEdit(props: { editor: Editor; class?: string }) {
       value={props.editor.caret === 'all' ? '' : props.editor.text}
       placeholder={props.editor.placeholder}
       spellcheck={false}
+      onInput={(e) => props.editor.onInput?.(e.currentTarget.value)}
       onKeyDown={(e) => {
         e.stopPropagation()
         if (e.key === 'Enter' || e.key === 'Escape') {

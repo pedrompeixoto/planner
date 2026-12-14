@@ -51,7 +51,7 @@ All six phases of [PLAN.md](PLAN.md) are implemented and tested.
 | Shared logic (TS) | `pnpm --filter @planner/shared test` | 51 tests |
 | Worker (local D1 + Web Push crypto) | `pnpm --filter @planner/sync-worker test` | 15 tests |
 | Web store / keymap / domain | `pnpm --filter @planner/web test` | 41 tests |
-| Web end-to-end (Chromium) | `pnpm --filter @planner/web e2e` / `e2e:sync` | 48 checks / two-device sync |
+| Web end-to-end (Chromium) | `pnpm --filter @planner/web e2e` / `e2e:sync` | 52 checks / two-device sync |
 | Android core (JVM) | `cd android && ./gradlew :app:testDebugUnitTest` | 22 tests incl. all shared recurrence cases |
 
 Measured on the web with 5,000 tasks + 600 agenda items: `j`/`k` ≈ 0.3 ms per key, toggle/reorder

@@ -27,9 +27,15 @@ Android uses long-press then drag.
 | Drag day tasks up/down | Reorder | `sortKey` |
 | Week view: drag an entry to another day | Move to that day, same time | `date` |
 | Drag past the left/right edge of the day view | Moves to the previous/next day after a 600 ms hover | `date` |
+| Press and drag on empty grid (long press on Android) | Draws a new entry's box; on release, quick add opens prefilled with its times | new item on save |
+| Click / tap on empty grid | Same, an hour from that half hour | new item on save |
 
 - Times snap to **15 minutes**. Holding `Shift` on web snaps to 5 minutes.
 - While dragging, a ghost shows the new time (`14:15–15:15`) in the accent color.
+- A drawn or clicked box stays on the grid while its entry is typed, following the times and
+  title in the field; it goes when the entry is added or the field closes.
+- Drawing and resizing stay within the grid's hours, and what follows the pointer stays in
+  the visible part of the grid.
 - Reminders move with the entry automatically (fire times are computed from the item).
 - Moving a carried-over or overdue task to a day sets its `date` to that day.
 - Dropping an occurrence of a recurring event asks for the scope (this / following / all,
@@ -41,7 +47,9 @@ Android uses long-press then drag.
   (or one subtree for a moved goal) is updated, persisted and queued for sync.
 - **Undo:** every drop is a single undo step (`u` on web, snackbar "Undo" on Android).
 - **Cancel:** `Esc` on web, or dropping back on the start position.
-- **Auto-scroll** when dragging near the top or bottom edge of a list or the hour grid.
+- **Auto-scroll** when dragging (or drawing a box) near the top or bottom edge of a list or the
+  hour grid, faster the closer to the edge. On Android it is time-based and eases in, so a
+  finger crossing into the edge doesn't jump.
 
 ## Performance rules
 

@@ -5,6 +5,7 @@ import { data } from '../core/derived'
 import { setting } from '../core/settings'
 import { useCommands } from '../ui/commands'
 import { createDayModel, gridRange, lanes, type DayModel, type Entry } from '../ui/day-model'
+import { startDrag } from '../ui/drag'
 import { startGridDrag, startTaskDrag, startWeekDrag } from '../ui/drag-agenda'
 import { formatLongDate, formatShortDate, weekdayName } from '../ui/format'
 import { InlineEdit } from '../ui/InlineEdit'
@@ -118,36 +119,44 @@ export function DayPanes(props: { model: DayModel; stacked?: boolean }) {
   })
   const editingDraft = () => editor()?.key === 'draft' && m.draft()
 
-  // drag on empty grid: draw the new entry's box, 15 min steps
+  // drag on empty grid: draw the new entry's box, 15 min steps; near the pane's top or
+  // bottom it scrolls (the drag engine), and the box stays within the grid's hours
   const [ghost, setGhost] = createSignal<{ from: number; to: number } | null>(null)
   let drew = false
   function drawBox(ev: PointerEvent) {
     if (ev.button !== 0 || (ev.target as Element).closest('.block')) return
     const grid = ev.currentTarget as HTMLElement
+    const [h0, h1] = range()
     const minuteAt = (y: number) => {
-      const m0 = range()[0] * 60 + ((y - grid.getBoundingClientRect().top) / PX_PER_HOUR) * 60
-      return Math.max(0, Math.min(24 * 60 - 1, m0))
+      const pr = gridScroller.getBoundingClientRect()
+      const inView = Math.max(pr.top, Math.min(pr.bottom, y))
+      const m0 = h0 * 60 + ((inView - grid.getBoundingClientRect().top) / PX_PER_HOUR) * 60
+      return Math.max(h0 * 60, Math.min(h1 * 60, m0))
     }
     const anchor = Math.floor(minuteAt(ev.clientY) / 15) * 15
-    const y0 = ev.clientY
     drew = false
-    const move = (e: PointerEvent) => {
-      if (!ghost() && Math.abs(e.clientY - y0) < 6) return
-      const at = Math.round(minuteAt(e.clientY) / 15) * 15
-      setGhost(at >= anchor ? { from: anchor, to: Math.max(at, anchor + 15) } : { from: at, to: anchor + 15 })
-    }
-    const up = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-      const g = ghost()
-      setGhost(null)
-      if (!g) return
-      drew = true
-      setTimeout(() => (drew = false), 0)
-      m.openAt(g.from, g.to)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
+    startDrag(ev, {
+      scrollers: [gridScroller],
+      move: (mv) => {
+        const at = Math.round(minuteAt(mv.y) / 15) * 15
+        setGhost(at >= anchor ? { from: anchor, to: Math.min(h1 * 60, Math.max(at, anchor + 15)) } : { from: at, to: anchor + 15 })
+      },
+      drop: () => {
+        const g = ghost()
+        setGhost(null)
+        if (!g) return
+        // the click that follows this release is not a click on the grid
+        drew = true
+        setTimeout(() => (drew = false), 0)
+        m.openAt(g.from, g.to)
+      },
+      cancel: () => setGhost(null),
+    })
+  }
+  /** the box being drawn, or the entry being typed after a draw or a click */
+  const box = (): { from: number; to: number; title: string } | null => {
+    const g = ghost()
+    return g ? { ...g, title: '' } : m.draftSlot()
   }
 
   const taskRow = (x: { e: Entry; i: number }) => (
@@ -181,12 +190,15 @@ export function DayPanes(props: { model: DayModel; stacked?: boolean }) {
           }}
           onPointerDown={(ev) => drawBox(ev)}
         >
-          <Show when={ghost()}>
+          <Show when={box()}>
             {(g) => (
-              <div class="block ghost" style={{ top: `${top(g().from)}px`, height: `${top(g().to) - top(g().from) - 2}px` }}>
+              <div class="block ghost" style={{ top: `${top(g().from)}px`, height: `${Math.max(18, top(g().to) - top(g().from) - 2)}px` }}>
                 <span class="time">
-                  {fromMinutes(g().from)}–{fromMinutes(g().to)}
+                  {fromMinutes(g().from)}–{fromMinutes(Math.min(g().to, 24 * 60 - 1))}
                 </span>
+                <Show when={g().title}>
+                  <span class="block-title">{g().title}</span>
+                </Show>
               </div>
             )}
           </Show>
