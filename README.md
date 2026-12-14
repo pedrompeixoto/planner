@@ -11,6 +11,30 @@ tasks, and recurring habit goals ("gym 3×/week"). Dark mode only (Graphite + Am
 | Shared code | Dates, recurrence, day view, reminder times, sort keys (TypeScript; ported to Kotlin in `android/.../core`) | `shared/` |
 | Shared spec | Data model, sync protocol, keymap, drag and drop, theme | `spec/` |
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/android-demo.gif" width="270" alt="Android: drawing an entry on the agenda, scrubbing the week, dragging the tab bar">
+  <img src="docs/screenshots/android-today.png" width="216" alt="Android Today">
+  <img src="docs/screenshots/android-agenda.png" width="216" alt="Android Agenda">
+</p>
+<p align="center">
+  <img src="docs/screenshots/android-todo.png" width="216" alt="Android Todo">
+  <img src="docs/screenshots/android-habits.png" width="216" alt="Android Habits">
+</p>
+
+Android: press and drag on an empty part of the agenda to draw an entry; drag along the glass
+tab bar or the week strip to switch screens or days.
+
+| Web: Today | Web: Agenda (day) |
+|---|---|
+| ![Web Today](docs/screenshots/web-today.png) | ![Web Agenda day view](docs/screenshots/web-agenda.png) |
+| **Web: Todo** | **Web: Agenda (week)** |
+| ![Web Todo](docs/screenshots/web-todo.png) | ![Web Agenda week view](docs/screenshots/web-week.png) |
+
+The data is made up: `node docs/seed-demo.mjs http://127.0.0.1:8787 dev-token` fills a local `wrangler dev` server
+with it (dates relative to today).
+
 ## Principles
 
 1. **Local-first.** The UI only ever reads/writes the local store. Network never blocks a frame.
@@ -20,15 +44,14 @@ tasks, and recurring habit goals ("gym 3×/week"). Dark mode only (Graphite + Am
 
 ## Status
 
-All six phases of [PLAN.md](PLAN.md) are implemented and tested locally. The sync worker is
-**not deployed yet** (it needs your Cloudflare login, see below).
+All six phases of [PLAN.md](PLAN.md) are implemented and tested.
 
 | Check | Command | Result |
 |---|---|---|
 | Shared logic (TS) | `pnpm --filter @planner/shared test` | 51 tests |
 | Worker (local D1 + Web Push crypto) | `pnpm --filter @planner/sync-worker test` | 15 tests |
 | Web store / keymap / domain | `pnpm --filter @planner/web test` | 41 tests |
-| Web end-to-end (Chromium) | `pnpm --filter @planner/web e2e` / `e2e:sync` | 43 checks / two-device sync |
+| Web end-to-end (Chromium) | `pnpm --filter @planner/web e2e` / `e2e:sync` | 48 checks / two-device sync |
 | Android core (JVM) | `cd android && ./gradlew :app:testDebugUnitTest` | 22 tests incl. all shared recurrence cases |
 
 Measured on the web with 5,000 tasks + 600 agenda items: `j`/`k` ≈ 0.3 ms per key, toggle/reorder
