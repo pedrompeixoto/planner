@@ -150,7 +150,15 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(scroll, enabled = dragKey == null)) {
+    // the visible part of the scroll, for autoscroll while drawing a box (the dock covers the bottom)
+    var viewTop by remember { mutableFloatStateOf(0f) }
+    var viewBottom by remember { mutableFloatStateOf(0f) }
+    val dockPx = with(density) { LocalDockInset.current.toPx() }
+    Column(
+        Modifier.fillMaxSize()
+            .onGloballyPositioned { viewTop = it.positionInRoot().y; viewBottom = viewTop + it.size.height - dockPx }
+            .verticalScroll(scroll, enabled = dragKey == null),
+    ) {
         header()
         if (date == app.today && day.overdue.isNotEmpty()) {
             SectionTitle("Overdue", danger = true)
@@ -200,8 +208,10 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
             HourGrid(
                 app, day, date, nowMinute,
                 onDropToTasks = { inst -> app.editInst(inst, Patch(time = null to null), "made a day task") },
-                onTapSlot = { app.startEntryAt(it) },
-                onDrawSlot = { from, to -> app.startEntryAt(from, to) },
+                onTapSlot = { app.startEntryAt(date, it) },
+                onDrawSlot = { from, to -> app.startEntryAt(date, from, to) },
+                scroll = scroll,
+                viewport = { if (viewBottom > viewTop) viewTop to viewBottom else null },
             )
         }
         Spacer(Modifier.height(24.dp + LocalDockInset.current))

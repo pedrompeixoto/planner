@@ -226,6 +226,8 @@ private val TABS = listOf(
 fun GlassDock(app: AppState, haze: HazeState, modifier: Modifier = Modifier) {
     val t = LocalTokens.current
     val imeUp = WindowInsets.isImeVisible
+    // closing the keyboard drops the box of an entry that was being added
+    LaunchedEffect(imeUp) { if (!imeUp) app.draftSlot = null }
     Column(
         modifier
             .fillMaxWidth()
@@ -248,7 +250,8 @@ fun GlassDock(app: AppState, haze: HazeState, modifier: Modifier = Modifier) {
                 modifier = Modifier.glass(haze, 26.dp),
                 prefill = if (app.screen == Screen.TODAY || app.screen == Screen.AGENDA) app.quickAddPrefill else null,
                 onPrefillTaken = { app.quickAddPrefill = null },
-                onAdd = field.second,
+                onTextChange = { app.draftTextChanged(it) },
+                onAdd = { field.second(it); app.draftSlot = null },
             )
         }
         if (!imeUp) {

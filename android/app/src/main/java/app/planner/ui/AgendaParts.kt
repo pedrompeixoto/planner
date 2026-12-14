@@ -4,6 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.focus.focusRequester
@@ -133,6 +139,10 @@ fun HourGrid(
     onTapSlot: (Int) -> Unit = {},
     /** long press on empty grid, then drag: the box drawn, start to end minutes */
     onDrawSlot: (Int, Int) -> Unit = { _, _ -> },
+    /** the scroll the grid sits in, and its visible top/bottom in root coordinates:
+     *  drawing a box near either edge scrolls */
+    scroll: ScrollState? = null,
+    viewport: () -> Pair<Float, Float>? = { null },
 ) {
     val t = LocalTokens.current
     val s = app.repo.state.value
@@ -147,6 +157,40 @@ fun HourGrid(
     var ghostTo by remember { mutableIntStateOf(0) }
     var ghostY by remember { mutableFloatStateOf(0f) }
     var ghostEndedAt by remember { mutableLongStateOf(0L) }
+    var gridRootY by remember { mutableFloatStateOf(0f) }
+    var fingerRootY by remember { mutableFloatStateOf(0f) }
+    fun minuteAt(y: Float) = (h0 * 60 + (y / hourPx * 60f).roundToInt()).coerceIn(0, 24 * 60 - 1)
+    /** the box from the anchor to the finger, 15 min steps; a tick per change */
+    fun stretchTo(a: Int) {
+        val m = (minuteAt(ghostY) + 7) / 15 * 15
+        val (f, to) = if (m >= a) a to maxOf(m, a + 15) else m to a + 15
+        if (f != ghostFrom || to != ghostTo) haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+        ghostFrom = f; ghostTo = to
+    }
+    // while drawing, a finger near the top or bottom edge scrolls, faster the closer it gets
+    val drawing = ghostAnchor != null
+    LaunchedEffect(drawing, scroll) {
+        if (!drawing || scroll == null) return@LaunchedEffect
+        val edge = with(density) { 72.dp.toPx() }
+        val maxStep = with(density) { 8.dp.toPx() }
+        // gentle near the edge's inner line, full speed at the very edge
+        fun ramp(x: Float) = x.coerceIn(0f, 1f).let { it * it }
+        while (true) {
+            withFrameNanos { }
+            val a = ghostAnchor ?: break
+            val (top, bottom) = viewport() ?: continue
+            val y = fingerRootY
+            val step = when {
+                y > bottom - edge -> maxStep * ramp((y - (bottom - edge)) / edge)
+                y < top + edge -> -maxStep * ramp((top + edge - y) / edge)
+                else -> 0f
+            }
+            if (step == 0f) continue
+            val used = scroll.scrollBy(step)
+            // the grid moved under a still finger
+            if (used != 0f) { ghostY += used; stretchTo(a) }
+        }
+    }
 
     BoxWithConstraints(
         modifier.fillMaxWidth().height(HOUR * (h1 - h0)).padding(top = 8.dp)
@@ -159,22 +203,20 @@ fun HourGrid(
                     }
                 }
             }
+            .onGloballyPositioned { gridRootY = it.positionInRoot().y }
             .pointerInput(h0, hourPx) {
-                fun minuteAt(y: Float) = (h0 * 60 + (y / hourPx * 60f).roundToInt()).coerceIn(0, 24 * 60 - 1)
                 detectDragGesturesAfterLongPress(
                     onDragStart = { o ->
                         val a = minuteAt(o.y) / 15 * 15
-                        ghostAnchor = a; ghostY = o.y; ghostFrom = a; ghostTo = a + 30
+                        ghostAnchor = a; ghostY = o.y; fingerRootY = gridRootY + o.y; ghostFrom = a; ghostTo = a + 30
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
-                    onDrag = { change, d ->
+                    onDrag = { change, _ ->
                         change.consume()
                         val a = ghostAnchor ?: return@detectDragGesturesAfterLongPress
-                        ghostY += d.y
-                        val m = (minuteAt(ghostY) + 7) / 15 * 15
-                        val (f, to) = if (m >= a) a to maxOf(m, a + 15) else m to a + 15
-                        if (f != ghostFrom || to != ghostTo) haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                        ghostFrom = f; ghostTo = to
+                        // absolute position, not summed deltas: the grid may have scrolled in between
+                        ghostY = change.position.y; fingerRootY = gridRootY + change.position.y
+                        stretchTo(a)
                     },
                     onDragEnd = {
                         if (ghostAnchor != null) onDrawSlot(ghostFrom, ghostTo)
@@ -185,8 +227,11 @@ fun HourGrid(
             },
     ) {
         val width = maxWidth
-        // the box being drawn
-        if (ghostAnchor != null) {
+        // the box being drawn, or, once let go (or after a tap), the entry being typed
+        val draft = app.draftSlot?.takeIf { it.date == date }
+        val box = if (ghostAnchor != null) Triple(ghostFrom, ghostTo, "") else draft?.let { Triple(it.from, it.to, it.title) }
+        if (box != null) {
+            val (ghostFrom, ghostTo, title) = box
             Box(
                 Modifier
                     .zIndex(4f)
@@ -198,7 +243,10 @@ fun HourGrid(
                     .border(1.5.dp, t.accent, RoundedCornerShape(6.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
-                Text("${Dates.fromMinutes(ghostFrom)}–${Dates.fromMinutes(ghostTo)}", fontFamily = Mono, fontSize = 11.sp, color = t.accent)
+                Column {
+                    Text("${Dates.fromMinutes(ghostFrom)}–${Dates.fromMinutes(ghostTo)}", fontFamily = Mono, fontSize = 11.sp, color = t.accent)
+                    if (title.isNotBlank() && ghostTo - ghostFrom >= 30) Text(title, fontSize = 13.sp, color = t.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         for (h in h0 until h1) {
@@ -382,25 +430,36 @@ fun InstanceRow(
 
 /** Bottom quick-add field using the quick-add syntax. */
 @Composable
-fun QuickAddBar(placeholder: String, modifier: Modifier = Modifier, prefill: String? = null, onPrefillTaken: () -> Unit = {}, onAdd: (String) -> Unit) {
+fun QuickAddBar(
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    prefill: String? = null,
+    onPrefillTaken: () -> Unit = {},
+    onTextChange: (String) -> Unit = {},
+    onAdd: (String) -> Unit,
+) {
     val t = LocalTokens.current
     var value by remember { mutableStateOf(TextFieldValue("")) }
     val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     // a tap on an empty slot hands us "14:30-15:30 ": cursor after it, keyboard up
     LaunchedEffect(prefill) {
         if (prefill == null) return@LaunchedEffect
         value = TextFieldValue(prefill, TextRange(prefill.length))
         focus.requestFocus()
+        // still focused from the last entry (Back only hides the keyboard): focus alone won't show it
+        keyboard?.show()
         onPrefillTaken()
     }
     val submit = {
         if (value.text.isNotBlank()) onAdd(value.text.trim())
         value = TextFieldValue("")
+        onTextChange("")
     }
     Box(modifier.fillMaxWidth()) {
         TextField(
             value = value,
-            onValueChange = { value = it },
+            onValueChange = { if (it.text != value.text) onTextChange(it.text); value = it },
             placeholder = { Text(placeholder, color = t.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

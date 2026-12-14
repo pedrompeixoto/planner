@@ -57,6 +57,17 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
     var confirmAsk by mutableStateOf<ConfirmAsk?>(null)
     /** text the Agenda / Today quick-add field takes next (tap on an empty slot), with the keyboard */
     var quickAddPrefill by mutableStateOf<String?>(null)
+    /** the entry being added from a slot: drawn on that day's grid until it's added or dropped */
+    var draftSlot by mutableStateOf<DraftSlot?>(null)
+    data class DraftSlot(val date: String, val from: Int, val to: Int, val title: String = "")
+
+    /** The quick-add text changed: the draft box follows its times and title. */
+    fun draftTextChanged(text: String) {
+        val d = draftSlot ?: return
+        val q = QuickAdd.parse(text, d.date)
+        val st = q.start?.let(Dates::toMinutes)
+        draftSlot = if (st == null) null else d.copy(from = st, to = q.end?.let(Dates::toMinutes)?.takeIf { it > st } ?: (st + 60), title = q.title)
+    }
 
     /** A top-level task at the end of the list. */
     fun addTask(title: String) {
@@ -78,9 +89,11 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
     }
 
     /** Tap on an empty slot: a 1 h entry from that half hour, title still to type. */
-    fun startEntryAt(minute: Int, end: Int = minute + 60) {
+    fun startEntryAt(date: String, minute: Int, end: Int = minute + 60) {
         val st = minute.coerceIn(0, 23 * 60 + 45)
-        quickAddPrefill = Dates.fromMinutes(st) + "-" + Dates.fromMinutes(end.coerceIn(st + 15, 23 * 60 + 59)) + " "
+        val en = end.coerceIn(st + 15, 23 * 60 + 59)
+        quickAddPrefill = Dates.fromMinutes(st) + "-" + Dates.fromMinutes(en) + " "
+        draftSlot = DraftSlot(date, st, en)
     }
 
     /** A delete question; `alt` adds a third choice (habits: "Archive instead"). */
