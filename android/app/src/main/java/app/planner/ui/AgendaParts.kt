@@ -1,6 +1,7 @@
 package app.planner.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
@@ -129,6 +130,8 @@ fun HourGrid(
     modifier: Modifier = Modifier,
     /** tap on empty grid: the half hour tapped, in minutes */
     onTapSlot: (Int) -> Unit = {},
+    /** long press on empty grid, then drag: the box drawn, start to end minutes */
+    onDrawSlot: (Int, Int) -> Unit = { _, _ -> },
 ) {
     val t = LocalTokens.current
     val s = app.repo.state.value
@@ -137,15 +140,66 @@ fun HourGrid(
     val hourPx = with(density) { HOUR.toPx() }
     val haptic = LocalHapticFeedback.current
     val laneMap = remember(day.timed) { lanes(day.timed) }
+    // long press + drag on empty grid draws a new entry's box
+    var ghostAnchor by remember { mutableStateOf<Int?>(null) }
+    var ghostFrom by remember { mutableIntStateOf(0) }
+    var ghostTo by remember { mutableIntStateOf(0) }
+    var ghostY by remember { mutableFloatStateOf(0f) }
+    var ghostEndedAt by remember { mutableLongStateOf(0L) }
 
     BoxWithConstraints(
         modifier.fillMaxWidth().height(HOUR * (h1 - h0)).padding(top = 8.dp)
             // blocks take their own taps first; this only sees taps on empty grid
             .pointerInput(h0, hourPx) {
-                detectTapGestures { o -> onTapSlot(h0 * 60 + (o.y / hourPx * 60f).toInt().coerceAtLeast(0) / 30 * 30) }
+                detectTapGestures { o ->
+                    // the release that ends a drawn box is not a tap
+                    if (ghostAnchor == null && System.currentTimeMillis() - ghostEndedAt > 300) {
+                        onTapSlot(h0 * 60 + (o.y / hourPx * 60f).toInt().coerceAtLeast(0) / 30 * 30)
+                    }
+                }
+            }
+            .pointerInput(h0, hourPx) {
+                fun minuteAt(y: Float) = (h0 * 60 + (y / hourPx * 60f).roundToInt()).coerceIn(0, 24 * 60 - 1)
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { o ->
+                        val a = minuteAt(o.y) / 15 * 15
+                        ghostAnchor = a; ghostY = o.y; ghostFrom = a; ghostTo = a + 30
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    },
+                    onDrag = { change, d ->
+                        change.consume()
+                        val a = ghostAnchor ?: return@detectDragGesturesAfterLongPress
+                        ghostY += d.y
+                        val m = (minuteAt(ghostY) + 7) / 15 * 15
+                        val (f, to) = if (m >= a) a to maxOf(m, a + 15) else m to a + 15
+                        if (f != ghostFrom || to != ghostTo) haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                        ghostFrom = f; ghostTo = to
+                    },
+                    onDragEnd = {
+                        if (ghostAnchor != null) onDrawSlot(ghostFrom, ghostTo)
+                        ghostAnchor = null; ghostEndedAt = System.currentTimeMillis()
+                    },
+                    onDragCancel = { ghostAnchor = null; ghostEndedAt = System.currentTimeMillis() },
+                )
             },
     ) {
         val width = maxWidth
+        // the box being drawn
+        if (ghostAnchor != null) {
+            Box(
+                Modifier
+                    .zIndex(4f)
+                    .offset(x = 56.dp, y = HOUR * ((ghostFrom - h0 * 60) / 60f))
+                    .width(width - 60.dp)
+                    .height(HOUR * ((ghostTo - ghostFrom) / 60f) - 2.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(t.accentSoft)
+                    .border(1.5.dp, t.accent, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text("${Dates.fromMinutes(ghostFrom)}–${Dates.fromMinutes(ghostTo)}", fontFamily = Mono, fontSize = 11.sp, color = t.accent)
+            }
+        }
         for (h in h0 until h1) {
             Box(Modifier.offset(y = HOUR * (h - h0)).fillMaxWidth().height(1.dp).background(t.border))
             Text(

@@ -922,3 +922,19 @@ label.check-label {
     overflow-x: auto;
   }
 }
+
+/* box drawn by dragging on empty grid */
+.block.ghost {
+  left: 56px;
+  right: 6px;
+  background: var(--accent-soft);
+  border: 1.5px solid var(--accent);
+  pointer-events: none;
+  z-index: 4;
+}
+.block.ghost .time {
+  color: var(--accent);
+}
+.grid {
+  user-select: none;
+}

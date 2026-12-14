@@ -57,9 +57,9 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
     var quickAddPrefill by mutableStateOf<String?>(null)
 
     /** Tap on an empty slot: a 1 h entry from that half hour, title still to type. */
-    fun startEntryAt(minute: Int) {
-        val st = minute.coerceIn(0, 23 * 60)
-        quickAddPrefill = Dates.fromMinutes(st) + "-" + Dates.fromMinutes(minOf(st + 60, 23 * 60 + 59)) + " "
+    fun startEntryAt(minute: Int, end: Int = minute + 60) {
+        val st = minute.coerceIn(0, 23 * 60 + 45)
+        quickAddPrefill = Dates.fromMinutes(st) + "-" + Dates.fromMinutes(end.coerceIn(st + 15, 23 * 60 + 59)) + " "
     }
 
     /** A delete question; `alt` adds a third choice (habits: "Archive instead"). */

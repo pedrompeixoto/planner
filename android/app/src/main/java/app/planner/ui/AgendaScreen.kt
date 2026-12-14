@@ -201,6 +201,7 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
                 app, day, date, nowMinute,
                 onDropToTasks = { inst -> app.editInst(inst, Patch(time = null to null), "made a day task") },
                 onTapSlot = { app.startEntryAt(it) },
+                onDrawSlot = { from, to -> app.startEntryAt(from, to) },
             )
         }
         Spacer(Modifier.height(24.dp))

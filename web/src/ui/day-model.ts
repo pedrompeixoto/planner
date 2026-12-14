@@ -129,14 +129,15 @@ export function createDayModel(date: Accessor<LocalDate>, setDate?: (d: LocalDat
     startDraft({ pane: p, at, after, before }, prefill)
   }
 
-  /** Click on empty space: `minute` = a 1 h entry from there (grid), null = a day task at the end. */
-  function openAt(minute: number | null) {
+  /** Click on empty space: `minute` = an entry from there to `end` (default 1 h), null = a day task at the end. */
+  function openAt(minute: number | null, end?: number) {
     const tasks = view().dayTasks
     const after = tasks.length ? tasks[tasks.length - 1]!.item.sortKey : null
     let prefill = ''
     if (minute !== null) {
       const st = Math.max(0, Math.min(23 * 60, minute))
-      prefill = `${fromMinutes(st)}-${fromMinutes(Math.min(st + 60, 23 * 60 + 59))} `
+      const en = Math.max(st + 15, Math.min(end ?? st + 60, 23 * 60 + 59))
+      prefill = `${fromMinutes(st)}-${fromMinutes(en)} `
     }
     setPane(minute === null ? 'tasks' : 'grid')
     startDraft({ pane: minute === null ? 'tasks' : 'grid', at: tasks.length, after, before: null }, prefill)

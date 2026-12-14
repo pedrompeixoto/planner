@@ -1,4 +1,4 @@
-import { addDays, dayView, startOfWeek, toMinutes, type Instance } from '@planner/shared'
+import { addDays, dayView, fromMinutes, startOfWeek, toMinutes, type Instance } from '@planner/shared'
 import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { today } from '../core/clock'
 import { data } from '../core/derived'
@@ -118,6 +118,38 @@ export function DayPanes(props: { model: DayModel; stacked?: boolean }) {
   })
   const editingDraft = () => editor()?.key === 'draft' && m.draft()
 
+  // drag on empty grid: draw the new entry's box, 15 min steps
+  const [ghost, setGhost] = createSignal<{ from: number; to: number } | null>(null)
+  let drew = false
+  function drawBox(ev: PointerEvent) {
+    if (ev.button !== 0 || (ev.target as Element).closest('.block')) return
+    const grid = ev.currentTarget as HTMLElement
+    const minuteAt = (y: number) => {
+      const m0 = range()[0] * 60 + ((y - grid.getBoundingClientRect().top) / PX_PER_HOUR) * 60
+      return Math.max(0, Math.min(24 * 60 - 1, m0))
+    }
+    const anchor = Math.floor(minuteAt(ev.clientY) / 15) * 15
+    const y0 = ev.clientY
+    drew = false
+    const move = (e: PointerEvent) => {
+      if (!ghost() && Math.abs(e.clientY - y0) < 6) return
+      const at = Math.round(minuteAt(e.clientY) / 15) * 15
+      setGhost(at >= anchor ? { from: anchor, to: Math.max(at, anchor + 15) } : { from: at, to: anchor + 15 })
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      const g = ghost()
+      setGhost(null)
+      if (!g) return
+      drew = true
+      setTimeout(() => (drew = false), 0)
+      m.openAt(g.from, g.to)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
   const taskRow = (x: { e: Entry; i: number }) => (
     <InstanceRow
       inst={x.e.inst}
@@ -142,12 +174,22 @@ export function DayPanes(props: { model: DayModel; stacked?: boolean }) {
           class="grid"
           style={{ height: `${hours().length * PX_PER_HOUR}px` }}
           onClick={(ev) => {
-            // empty grid only: blocks handle their own clicks
-            if ((ev.target as Element).closest('.block')) return
+            // empty grid only: blocks handle their own clicks; a drawn box already opened its draft
+            if ((ev.target as Element).closest('.block') || drew) return
             const y = ev.clientY - ev.currentTarget.getBoundingClientRect().top
             m.openAt(range()[0] * 60 + Math.floor((y / PX_PER_HOUR) * 2) * 30)
           }}
+          onPointerDown={(ev) => drawBox(ev)}
         >
+          <Show when={ghost()}>
+            {(g) => (
+              <div class="block ghost" style={{ top: `${top(g().from)}px`, height: `${top(g().to) - top(g().from) - 2}px` }}>
+                <span class="time">
+                  {fromMinutes(g().from)}–{fromMinutes(g().to)}
+                </span>
+              </div>
+            )}
+          </Show>
           <Index each={hours()}>
             {(h, k) => (
               <div class="hour" style={{ top: `${k * PX_PER_HOUR}px` }}>
