@@ -17,6 +17,8 @@ import app.planner.core.Rec
 import app.planner.core.Reminder
 import app.planner.core.Scope
 import app.planner.core.SortKey
+import app.planner.core.Habit
+import app.planner.core.Task
 import app.planner.core.uuidv7
 import app.planner.data.Repo
 import app.planner.sync.SyncClient
@@ -55,6 +57,25 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
     var confirmAsk by mutableStateOf<ConfirmAsk?>(null)
     /** text the Agenda / Today quick-add field takes next (tap on an empty slot), with the keyboard */
     var quickAddPrefill by mutableStateOf<String?>(null)
+
+    /** A top-level task at the end of the list. */
+    fun addTask(title: String) {
+        val last = repo.state.value.tasks.values.filter { !it.deleted && it.parentId == null }.maxOfOrNull { it.sortKey }
+        repo.commit(listOf(Task(id = uuidv7(), title = title, sortKey = SortKey.safeBetween(last, null), createdAt = repo.now())), "added")
+    }
+
+    /** "Gym 3/w", "Read 10/m", or just a title (once a week). */
+    fun addHabit(text: String) {
+        val m = Regex("^(.*?)\\s+(\\d+)(/[wm])?$").find(text)
+        val title = m?.groupValues?.get(1) ?: text
+        val target = m?.groupValues?.get(2)?.toIntOrNull()?.coerceIn(1, 31) ?: 1
+        val last = repo.state.value.habits.values.filter { !it.deleted }.maxOfOrNull { it.sortKey }
+        repo.commit(
+            listOf(Habit(id = uuidv7(), title = title, target = target, period = if (m?.groupValues?.get(3) == "/m") "month" else "week",
+                sortKey = SortKey.between(last, null), createdAt = repo.now())),
+            "added habit",
+        )
+    }
 
     /** Tap on an empty slot: a 1 h entry from that half hour, title still to type. */
     fun startEntryAt(minute: Int, end: Int = minute + 60) {

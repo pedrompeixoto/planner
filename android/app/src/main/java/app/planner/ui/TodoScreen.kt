@@ -254,7 +254,10 @@ fun TodoScreen(app: AppState) {
                 )
             },
         ) {
-            LazyColumn(state = list, modifier = Modifier.fillMaxSize(), userScrollEnabled = dragId == null) {
+            LazyColumn(
+                state = list, modifier = Modifier.fillMaxSize(), userScrollEnabled = dragId == null,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalDockInset.current),
+            ) {
                 itemsIndexed(rows, key = { _, r -> r.task.id }) { index, row ->
                     val inBlock = dragId != null && index in dragIndex until blockEnd
                     val rowState by rememberUpdatedState(row)
@@ -319,7 +322,6 @@ fun TodoScreen(app: AppState) {
             if (rows.isEmpty() && found != null && app.query.isNotBlank()) Text("No matches", color = t.muted, modifier = Modifier.align(Alignment.Center))
             else if (rows.isEmpty() && found == null) Text("No tasks. Add one below.", color = t.muted, modifier = Modifier.align(Alignment.Center))
         }
-        if (found == null) QuickAddBar("Add a task") { add(it, null) }
     }
 
     editing?.let { id ->

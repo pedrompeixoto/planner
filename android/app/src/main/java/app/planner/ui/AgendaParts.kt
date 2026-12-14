@@ -1,6 +1,7 @@
 package app.planner.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.input.TextFieldValue
@@ -381,7 +382,7 @@ fun InstanceRow(
 
 /** Bottom quick-add field using the quick-add syntax. */
 @Composable
-fun QuickAddBar(placeholder: String, prefill: String? = null, onPrefillTaken: () -> Unit = {}, onAdd: (String) -> Unit) {
+fun QuickAddBar(placeholder: String, modifier: Modifier = Modifier, prefill: String? = null, onPrefillTaken: () -> Unit = {}, onAdd: (String) -> Unit) {
     val t = LocalTokens.current
     var value by remember { mutableStateOf(TextFieldValue("")) }
     val focus = remember { FocusRequester() }
@@ -396,8 +397,7 @@ fun QuickAddBar(placeholder: String, prefill: String? = null, onPrefillTaken: ()
         if (value.text.isNotBlank()) onAdd(value.text.trim())
         value = TextFieldValue("")
     }
-    Column(Modifier.fillMaxWidth().background(t.surface).imePadding()) {
-        HorizontalDivider(color = t.border)
+    Box(modifier.fillMaxWidth()) {
         TextField(
             value = value,
             onValueChange = { value = it },
@@ -407,8 +407,8 @@ fun QuickAddBar(placeholder: String, prefill: String? = null, onPrefillTaken: ()
             keyboardActions = KeyboardActions(onDone = { submit() }),
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
             colors = TextFieldDefaults.colors(
-                focusedContainerColor = t.surface, unfocusedContainerColor = t.surface,
-                focusedIndicatorColor = t.accent, unfocusedIndicatorColor = t.surface, cursorColor = t.accent,
+                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, cursorColor = t.accent,
             ),
         )
     }

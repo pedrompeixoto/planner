@@ -204,7 +204,7 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
                 onDrawSlot = { from, to -> app.startEntryAt(from, to) },
             )
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(24.dp + LocalDockInset.current))
     }
 }
 
@@ -237,12 +237,6 @@ fun AgendaScreen(app: AppState) {
         HorizontalPager(state = pager, modifier = Modifier.weight(1f), beyondViewportPageCount = 1) { page ->
             AgendaDay(app, Dates.addDays(base, (page - center).toLong()))
         }
-        QuickAddBar(
-            "Add to ${dayLabel(app.agendaDate, app.today).substringBefore(" ·")} — 14:00-15:00 Title @-15 *mon",
-            prefill = app.quickAddPrefill, onPrefillTaken = { app.quickAddPrefill = null },
-        ) {
-            app.quickAdd(it, app.agendaDate)
-        }
     }
 }
 
@@ -257,24 +251,22 @@ private fun WeekStrip(app: AppState) {
         Agenda.instancesBetween(snap.agenda.values, Agenda.indexOccurrences(snap.occurrences.values), days.first(), days.last())
             .filter { !it.cancelled }.groupingBy { it.date }.eachCount()
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-        days.forEach { d ->
-            val sel = d == app.agendaDate
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(2.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (sel) t.accentSoft else t.bg)
-                    .clickable { app.agendaDate = d }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(Dates.parse(d).dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()), fontSize = 11.sp, color = t.muted)
-                Text("${Dates.parse(d).dayOfMonth}", fontWeight = if (d == app.today) FontWeight.Bold else FontWeight.Normal,
-                    color = if (d == app.today) t.accent else t.text)
-                Text(if ((busy[d] ?: 0) > 0) "•" else " ", color = t.muted, fontSize = 10.sp)
-            }
+    // the selected day sits in a glass pill that slides between days; drag along the strip to scrub
+    LiquidSelector(
+        count = 7,
+        selected = days.indexOf(app.agendaDate),
+        onSelect = { app.agendaDate = days[it] },
+        onScrub = { app.agendaDate = days[it] },
+        jump = week,
+        accent = true,
+        modifier = Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp),
+    ) { i, active ->
+        val d = days[i]
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(Dates.parse(d).dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()), fontSize = 11.sp, color = if (active) t.text else t.muted)
+            Text("${Dates.parse(d).dayOfMonth}", fontWeight = if (d == app.today || active) FontWeight.Bold else FontWeight.Normal,
+                color = if (d == app.today) t.accent else t.text)
+            Text(if ((busy[d] ?: 0) > 0) "•" else " ", color = t.muted, fontSize = 10.sp)
         }
     }
 }
@@ -287,9 +279,6 @@ fun TodayScreen(app: AppState) {
                 Text(dayLabel(app.today, app.today), Modifier.padding(start = 16.dp, top = 4.dp), color = LocalTokens.current.muted, fontSize = 13.sp)
                 HabitStrip(app)
             })
-        }
-        QuickAddBar("Add for today — 9:30 Call @-10 !r", prefill = app.quickAddPrefill, onPrefillTaken = { app.quickAddPrefill = null }) {
-            app.quickAdd(it, app.today)
         }
     }
 }
@@ -352,7 +341,7 @@ private fun AgendaSearch(app: AppState) {
         Text("No matches", color = t.muted, modifier = Modifier.padding(16.dp))
         return
     }
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalDockInset.current)) {
         result.hits.forEachIndexed { i, hit ->
             val inst = hit.instance
             val past = inst.date < app.today

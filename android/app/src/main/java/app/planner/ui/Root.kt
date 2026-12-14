@@ -1,6 +1,15 @@
 package app.planner.ui
 
 import androidx.activity.compose.BackHandler
+import dev.chrisbanes.haze.rememberHazeState
+import dev.chrisbanes.haze.hazeSource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.LaunchedEffect
@@ -8,16 +17,12 @@ import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
@@ -40,6 +45,10 @@ import app.planner.sync.SyncStatus
 fun Root(app: AppState) {
     val t = LocalTokens.current
     val status by app.sync.status.collectAsState()
+    val haze = rememberHazeState()
+    val density = LocalDensity.current
+    var dockPx by remember { mutableIntStateOf(0) }
+    val dock = with(density) { dockPx.toDp() }
     Scaffold(
         containerColor = t.bg,
         topBar = {
@@ -68,28 +77,11 @@ fun Root(app: AppState) {
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = t.bg, titleContentColor = t.text),
             )
         },
-        bottomBar = {
-            NavigationBar(containerColor = t.surface) {
-                listOf(
-                    Screen.TODAY to R.drawable.ic_today, Screen.TODO to R.drawable.ic_todo,
-                    Screen.AGENDA to R.drawable.ic_agenda, Screen.HABITS to R.drawable.ic_habits,
-                ).forEach { (s, icon) ->
-                    NavigationBarItem(
-                        selected = app.screen == s,
-                        onClick = { app.screen = s },
-                        icon = { Icon(painterResource(icon), s.label) },
-                        label = { Text(s.label) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = t.accent, selectedTextColor = t.text, indicatorColor = t.raised,
-                            unselectedIconColor = t.muted, unselectedTextColor = t.muted,
-                        ),
-                    )
-                }
-            }
-        },
-        snackbarHost = { SnackbarHost(app.snackbar) },
     ) { pad: PaddingValues ->
-        Column(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad)) {
+      // content runs to the bottom edge, under the floating glass dock
+      Box(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding())) {
+        CompositionLocalProvider(LocalDockInset provides dock) {
+        Column(Modifier.fillMaxSize().hazeSource(haze).background(t.bg)) {
             if (app.searching) {
                 BackHandler { app.closeSearch() }
                 SearchBar(
@@ -107,6 +99,10 @@ fun Root(app: AppState) {
                 Screen.SETTINGS -> SettingsScreen(app)
             } }
         }
+        }
+        GlassDock(app, haze, Modifier.align(Alignment.BottomCenter).onSizeChanged { dockPx = it.height })
+        SnackbarHost(app.snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = dock))
+      }
     }
     app.editing?.let { AgendaEditSheet(app, it) }
     // a highlight from search fades after a moment

@@ -65,7 +65,7 @@ fun SettingsScreen(app: AppState) {
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + LocalDockInset.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Sync", color = t.muted, fontSize = 12.sp)
