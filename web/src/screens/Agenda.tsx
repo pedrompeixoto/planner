@@ -138,7 +138,16 @@ export function DayPanes(props: { model: DayModel; stacked?: boolean }) {
   return (
     <div class="day-panes" classList={{ stacked: !!props.stacked }}>
       <div class="grid-pane" ref={gridScroller} classList={{ focused: m.pane() === 'grid' }}>
-        <div class="grid" style={{ height: `${hours().length * PX_PER_HOUR}px` }}>
+        <div
+          class="grid"
+          style={{ height: `${hours().length * PX_PER_HOUR}px` }}
+          onClick={(ev) => {
+            // empty grid only: blocks handle their own clicks
+            if ((ev.target as Element).closest('.block')) return
+            const y = ev.clientY - ev.currentTarget.getBoundingClientRect().top
+            m.openAt(range()[0] * 60 + Math.floor((y / PX_PER_HOUR) * 2) * 30)
+          }}
+        >
           <Index each={hours()}>
             {(h, k) => (
               <div class="hour" style={{ top: `${k * PX_PER_HOUR}px` }}>
@@ -154,7 +163,17 @@ export function DayPanes(props: { model: DayModel; stacked?: boolean }) {
           </For>
         </div>
       </div>
-      <div class="tasks-pane" ref={tasksPane} classList={{ focused: m.pane() === 'tasks' }}>
+      <div
+        class="tasks-pane"
+        ref={tasksPane}
+        classList={{ focused: m.pane() === 'tasks' }}
+        onClick={(ev) => {
+          // empty space below the rows: a new day task
+          if ((ev.target as Element).closest('.irow, .section, button, a, input, textarea')) return
+          if (editor()?.key === 'draft') return
+          m.openAt(null)
+        }}
+      >
         <Show when={tasksSections().overdue.length}>
           <h3 class="section danger-text">Overdue</h3>
           <For each={tasksSections().overdue}>{taskRow}</For>
@@ -268,7 +287,17 @@ function WeekView(props: { model: DayModel }) {
         {(col) => {
           const selected = () => col.date === agendaDate()
           return (
-            <div class="week-col" classList={{ selected: selected(), today: col.date === today() }} data-date={col.date}>
+            <div
+              class="week-col"
+              classList={{ selected: selected(), today: col.date === today() }}
+              data-date={col.date}
+              onClick={(ev) => {
+                // empty part of a day: a new day task there
+                if ((ev.target as Element).closest('.witem, .week-head')) return
+                setAgendaDate(col.date)
+                props.model.openAt(null)
+              }}
+            >
               <div class="week-head" onClick={() => setAgendaDate(col.date)} onDblClick={() => setAgendaWeek(false)}>
                 <span>{weekdayName(col.date)}</span>
                 <span class="muted">{formatShortDate(col.date).split(' ').slice(1).join(' ')}</span>

@@ -190,6 +190,22 @@ await keys(':')
 await type('set confirm')
 await keys('Enter')
 
+// click on an empty grid slot starts an entry there
+{
+  const grid = await page.$('.grid')
+  const gb = await grid.boundingBox()
+  const firstHour = parseInt((await page.textContent('.hour-label')) ?? '6', 10)
+  await page.mouse.click(gb.x + gb.width - 30, gb.y + (19 - firstHour) * 48 + 30)
+  const draft = await page.$eval('.irow.draft input, .irow.draft textarea', (e) => e.value).catch(() => '')
+  check('click on grid starts 19:30-20:30', draft === '19:30-20:30 ', JSON.stringify(draft))
+  await type('Coffee')
+  await keys('Enter')
+  check('entry made at 19:30', (await page.textContent('.block:has-text("Coffee") .time'))?.startsWith('19:30'))
+  await page.click('.tasks-pane', { position: { x: 100, y: 400 } })
+  check('click below day tasks starts a day task', !!(await page.$('.irow.draft')))
+  await keys('Escape')
+}
+
 await keys('v')
 check('week view', (await page.$$('.week-col')).length === 7)
 await shot('agenda-week')

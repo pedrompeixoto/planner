@@ -126,7 +126,24 @@ export function createDayModel(date: Accessor<LocalDate>, setDate?: (d: LocalDat
       before = at < sorted.length ? sorted[at]! : null
       if (after !== null && before !== null && after >= before) before = null
     }
-    setDraft({ pane: p, at, after, before })
+    startDraft({ pane: p, at, after, before }, prefill)
+  }
+
+  /** Click on empty space: `minute` = a 1 h entry from there (grid), null = a day task at the end. */
+  function openAt(minute: number | null) {
+    const tasks = view().dayTasks
+    const after = tasks.length ? tasks[tasks.length - 1]!.item.sortKey : null
+    let prefill = ''
+    if (minute !== null) {
+      const st = Math.max(0, Math.min(23 * 60, minute))
+      prefill = `${fromMinutes(st)}-${fromMinutes(Math.min(st + 60, 23 * 60 + 59))} `
+    }
+    setPane(minute === null ? 'tasks' : 'grid')
+    startDraft({ pane: minute === null ? 'tasks' : 'grid', at: tasks.length, after, before: null }, prefill)
+  }
+
+  function startDraft(d: Draft, prefill: string) {
+    setDraft(d)
     setEditor({
       key: 'draft',
       text: prefill,
@@ -286,6 +303,7 @@ export function createDayModel(date: Accessor<LocalDate>, setDate?: (d: LocalDat
     bindings,
     commands,
     curInst,
+    openAt,
   }
 }
 

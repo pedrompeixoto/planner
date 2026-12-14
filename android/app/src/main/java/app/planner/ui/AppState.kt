@@ -53,6 +53,14 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
     /** set while the scope dialog asks about a delete: the entry's title */
     var scopeDeleting by mutableStateOf<String?>(null)
     var confirmAsk by mutableStateOf<ConfirmAsk?>(null)
+    /** text the Agenda / Today quick-add field takes next (tap on an empty slot), with the keyboard */
+    var quickAddPrefill by mutableStateOf<String?>(null)
+
+    /** Tap on an empty slot: a 1 h entry from that half hour, title still to type. */
+    fun startEntryAt(minute: Int) {
+        val st = minute.coerceIn(0, 23 * 60)
+        quickAddPrefill = Dates.fromMinutes(st) + "-" + Dates.fromMinutes(minOf(st + 60, 23 * 60 + 59)) + " "
+    }
 
     /** A delete question; `alt` adds a third choice (habits: "Archive instead"). */
     class ConfirmAsk(val text: String, val alt: String?, val answer: CompletableDeferred<Answer>)

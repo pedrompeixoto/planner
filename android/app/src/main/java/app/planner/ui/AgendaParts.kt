@@ -1,6 +1,12 @@
 package app.planner.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -121,6 +127,8 @@ fun HourGrid(
     nowMinute: Int,
     onDropToTasks: (Instance) -> Unit,
     modifier: Modifier = Modifier,
+    /** tap on empty grid: the half hour tapped, in minutes */
+    onTapSlot: (Int) -> Unit = {},
 ) {
     val t = LocalTokens.current
     val s = app.repo.state.value
@@ -130,7 +138,13 @@ fun HourGrid(
     val haptic = LocalHapticFeedback.current
     val laneMap = remember(day.timed) { lanes(day.timed) }
 
-    BoxWithConstraints(modifier.fillMaxWidth().height(HOUR * (h1 - h0)).padding(top = 8.dp)) {
+    BoxWithConstraints(
+        modifier.fillMaxWidth().height(HOUR * (h1 - h0)).padding(top = 8.dp)
+            // blocks take their own taps first; this only sees taps on empty grid
+            .pointerInput(h0, hourPx) {
+                detectTapGestures { o -> onTapSlot(h0 * 60 + (o.y / hourPx * 60f).toInt().coerceAtLeast(0) / 30 * 30) }
+            },
+    ) {
         val width = maxWidth
         for (h in h0 until h1) {
             Box(Modifier.offset(y = HOUR * (h - h0)).fillMaxWidth().height(1.dp).background(t.border))
@@ -313,23 +327,31 @@ fun InstanceRow(
 
 /** Bottom quick-add field using the quick-add syntax. */
 @Composable
-fun QuickAddBar(placeholder: String, onAdd: (String) -> Unit) {
+fun QuickAddBar(placeholder: String, prefill: String? = null, onPrefillTaken: () -> Unit = {}, onAdd: (String) -> Unit) {
     val t = LocalTokens.current
-    var text by remember { mutableStateOf("") }
+    var value by remember { mutableStateOf(TextFieldValue("")) }
+    val focus = remember { FocusRequester() }
+    // a tap on an empty slot hands us "14:30-15:30 ": cursor after it, keyboard up
+    LaunchedEffect(prefill) {
+        if (prefill == null) return@LaunchedEffect
+        value = TextFieldValue(prefill, TextRange(prefill.length))
+        focus.requestFocus()
+        onPrefillTaken()
+    }
     val submit = {
-        if (text.isNotBlank()) onAdd(text.trim())
-        text = ""
+        if (value.text.isNotBlank()) onAdd(value.text.trim())
+        value = TextFieldValue("")
     }
     Column(Modifier.fillMaxWidth().background(t.surface).imePadding()) {
         HorizontalDivider(color = t.border)
         TextField(
-            value = text,
-            onValueChange = { text = it },
+            value = value,
+            onValueChange = { value = it },
             placeholder = { Text(placeholder, color = t.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { submit() }),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = t.surface, unfocusedContainerColor = t.surface,
                 focusedIndicatorColor = t.accent, unfocusedIndicatorColor = t.surface, cursorColor = t.accent,

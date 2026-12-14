@@ -161,7 +161,10 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
             day.carried.forEach { InstanceRow(app, it, "carried", track(it.key)) }
         }
         SectionTitle("Tasks")
-        if (day.dayTasks.isEmpty()) Text("Nothing yet", color = t.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, bottom = 4.dp))
+        if (day.dayTasks.isEmpty()) Text(
+            "Nothing yet — tap to add", color = t.muted, fontSize = 13.sp,
+            modifier = Modifier.fillMaxWidth().clickable { app.quickAddPrefill = "" }.padding(start = 16.dp, top = 6.dp, bottom = 10.dp),
+        )
         day.dayTasks.forEach { inst ->
             val dragging = dragKey == inst.key
             InstanceRow(
@@ -197,6 +200,7 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
             HourGrid(
                 app, day, date, nowMinute,
                 onDropToTasks = { inst -> app.editInst(inst, Patch(time = null to null), "made a day task") },
+                onTapSlot = { app.startEntryAt(it) },
             )
         }
         Spacer(Modifier.height(24.dp))
@@ -232,7 +236,10 @@ fun AgendaScreen(app: AppState) {
         HorizontalPager(state = pager, modifier = Modifier.weight(1f), beyondViewportPageCount = 1) { page ->
             AgendaDay(app, Dates.addDays(base, (page - center).toLong()))
         }
-        QuickAddBar("Add to ${dayLabel(app.agendaDate, app.today).substringBefore(" ·")} — 14:00-15:00 Title @-15 *mon") {
+        QuickAddBar(
+            "Add to ${dayLabel(app.agendaDate, app.today).substringBefore(" ·")} — 14:00-15:00 Title @-15 *mon",
+            prefill = app.quickAddPrefill, onPrefillTaken = { app.quickAddPrefill = null },
+        ) {
             app.quickAdd(it, app.agendaDate)
         }
     }
@@ -280,7 +287,9 @@ fun TodayScreen(app: AppState) {
                 HabitStrip(app)
             })
         }
-        QuickAddBar("Add for today — 9:30 Call @-10 !r") { app.quickAdd(it, app.today) }
+        QuickAddBar("Add for today — 9:30 Call @-10 !r", prefill = app.quickAddPrefill, onPrefillTaken = { app.quickAddPrefill = null }) {
+            app.quickAdd(it, app.today)
+        }
     }
 }
 
