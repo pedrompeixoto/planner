@@ -7,6 +7,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -155,41 +156,76 @@ fun HourGrid(
     var ghostAnchor by remember { mutableStateOf<Int?>(null) }
     var ghostFrom by remember { mutableIntStateOf(0) }
     var ghostTo by remember { mutableIntStateOf(0) }
-    var ghostY by remember { mutableFloatStateOf(0f) }
     var ghostEndedAt by remember { mutableLongStateOf(0L) }
     var gridRootY by remember { mutableFloatStateOf(0f) }
-    var fingerRootY by remember { mutableFloatStateOf(0f) }
-    fun minuteAt(y: Float) = (h0 * 60 + (y / hourPx * 60f).roundToInt()).coerceIn(0, 24 * 60 - 1)
-    /** the box from the anchor to the finger, 15 min steps; a tick per change */
-    fun stretchTo(a: Int) {
-        val m = (minuteAt(ghostY) + 7) / 15 * 15
-        val (f, to) = if (m >= a) a to maxOf(m, a + 15) else m to a + 15
+    var gridHeightPx by remember { mutableFloatStateOf(0f) }
+    /** grid minutes, kept to the hours the grid shows */
+    fun minuteAt(y: Float) = (h0 * 60 + (y / hourPx * 60f).roundToInt()).coerceIn(h0 * 60, h1 * 60)
+
+    // One finger at a time draws, moves or resizes. Near the top or bottom of the visible area
+    // the day scrolls; what follows the finger is kept inside the visible area.
+    val track = remember { EdgeTrack() }
+    var tracking by remember { mutableStateOf(false) }
+    fun followed(): Float {
+        val vp = viewport()
+        val f = if (vp != null) track.finger.coerceIn(vp.first, vp.second) else track.finger
+        return f - track.start + track.scrolled
+    }
+    fun trackStart(rootY: Float, withinGrid: Boolean, onFollow: (Float) -> Unit) {
+        track.start = rootY; track.finger = rootY; track.scrolled = 0f
+        track.withinGrid = withinGrid; track.onFollow = onFollow
+        tracking = true
+    }
+    fun trackMove(d: Float) { track.finger += d; track.onFollow(followed()) }
+    fun trackEnd() { tracking = false }
+    LaunchedEffect(tracking, scroll) {
+        if (!tracking || scroll == null) return@LaunchedEffect
+        val edge = with(density) { 80.dp.toPx() }
+        val maxSpeed = with(density) { 450.dp.toPx() } // per second, at the very edge
+        var last = 0L
+        var held = 0f // seconds in an edge zone: eases in, so crossing into it doesn't jump
+        while (tracking) {
+            val now = withFrameNanos { it }
+            val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
+            last = now
+            val (top, bottom) = viewport() ?: continue
+            val f = track.finger
+            var dir = when { f > bottom - edge -> 1f; f < top + edge -> -1f; else -> 0f }
+            // drawing and resizing stop once that end of the grid is in view
+            if (track.withinGrid && dir > 0 && gridRootY + gridHeightPx <= bottom) dir = 0f
+            if (track.withinGrid && dir < 0 && gridRootY >= top) dir = 0f
+            if (dir == 0f) { held = 0f; continue }
+            held += dt
+            val depth = (if (dir > 0) f - (bottom - edge) else top + edge - f) / edge
+            val speed = maxSpeed * depth.coerceIn(0f, 1f).let { it * it } * (held / 0.4f).coerceAtMost(1f)
+            val used = scroll.scrollBy(dir * speed * dt)
+            if (used != 0f) { track.scrolled += used; track.onFollow(followed()) }
+        }
+    }
+
+    // gesture callbacks outlive the composition: they read the latest day through these
+    val timedNow by rememberUpdatedState(day.timed)
+    val lanesNow by rememberUpdatedState(laneMap)
+    /** whether grid point `o` (px) is on an entry's block, as laid out below */
+    fun onBlock(o: Offset, width: Float): Boolean = with(density) {
+        timedNow.any { inst ->
+            val st = Dates.toMinutes(inst.start!!)
+            val en = inst.end?.let(Dates::toMinutes) ?: (st + 60)
+            val lane = lanesNow[inst.key] ?: Lane(0, 1)
+            val laneW = (width - 60.dp.toPx()) / lane.of
+            val x0 = 56.dp.toPx() + laneW * lane.lane
+            val y0 = (st - h0 * 60) / 60f * hourPx
+            val h = maxOf(22.dp.toPx(), (en - st) / 60f * hourPx - 2.dp.toPx())
+            o.x in x0..(x0 + laneW - 4.dp.toPx()) && o.y in y0..(y0 + h)
+        }
+    }
+
+    /** the box from the anchor to `y` (grid px), 15 min steps; a tick per change */
+    fun stretchTo(a: Int, y: Float) {
+        val m = (minuteAt(y) + 7) / 15 * 15
+        val (f, to) = if (m >= a) a to maxOf(m, a + 15).coerceAtMost(h1 * 60) else m to a + 15
         if (f != ghostFrom || to != ghostTo) haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
         ghostFrom = f; ghostTo = to
-    }
-    // while drawing, a finger near the top or bottom edge scrolls, faster the closer it gets
-    val drawing = ghostAnchor != null
-    LaunchedEffect(drawing, scroll) {
-        if (!drawing || scroll == null) return@LaunchedEffect
-        val edge = with(density) { 72.dp.toPx() }
-        val maxStep = with(density) { 8.dp.toPx() }
-        // gentle near the edge's inner line, full speed at the very edge
-        fun ramp(x: Float) = x.coerceIn(0f, 1f).let { it * it }
-        while (true) {
-            withFrameNanos { }
-            val a = ghostAnchor ?: break
-            val (top, bottom) = viewport() ?: continue
-            val y = fingerRootY
-            val step = when {
-                y > bottom - edge -> maxStep * ramp((y - (bottom - edge)) / edge)
-                y < top + edge -> -maxStep * ramp((top + edge - y) / edge)
-                else -> 0f
-            }
-            if (step == 0f) continue
-            val used = scroll.scrollBy(step)
-            // the grid moved under a still finger
-            if (used != 0f) { ghostY += used; stretchTo(a) }
-        }
     }
 
     BoxWithConstraints(
@@ -203,26 +239,32 @@ fun HourGrid(
                     }
                 }
             }
-            .onGloballyPositioned { gridRootY = it.positionInRoot().y }
-            .pointerInput(h0, hourPx) {
+            .onGloballyPositioned { gridRootY = it.positionInRoot().y; gridHeightPx = it.size.height.toFloat() }
+            .pointerInput(h0, h1, hourPx) {
+                // a long press on a block moves the block; only empty grid draws
+                var drawingHere = false
                 detectDragGesturesAfterLongPress(
                     onDragStart = { o ->
+                        drawingHere = !onBlock(o, size.width.toFloat())
+                        if (!drawingHere) return@detectDragGesturesAfterLongPress
                         val a = minuteAt(o.y) / 15 * 15
-                        ghostAnchor = a; ghostY = o.y; fingerRootY = gridRootY + o.y; ghostFrom = a; ghostTo = a + 30
+                        ghostAnchor = a; ghostFrom = a; ghostTo = a + 30
+                        trackStart(gridRootY + o.y, withinGrid = true) { d -> ghostAnchor?.let { stretchTo(it, o.y + d) } }
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        val a = ghostAnchor ?: return@detectDragGesturesAfterLongPress
-                        // absolute position, not summed deltas: the grid may have scrolled in between
-                        ghostY = change.position.y; fingerRootY = gridRootY + change.position.y
-                        stretchTo(a)
-                    },
+                    onDrag = { change, d -> if (drawingHere) { change.consume(); trackMove(d.y) } },
                     onDragEnd = {
-                        if (ghostAnchor != null) onDrawSlot(ghostFrom, ghostTo)
-                        ghostAnchor = null; ghostEndedAt = System.currentTimeMillis()
+                        if (drawingHere) {
+                            trackEnd()
+                            if (ghostAnchor != null) onDrawSlot(ghostFrom, ghostTo)
+                            ghostAnchor = null; ghostEndedAt = System.currentTimeMillis()
+                        }
+                        drawingHere = false
                     },
-                    onDragCancel = { ghostAnchor = null; ghostEndedAt = System.currentTimeMillis() },
+                    onDragCancel = {
+                        if (drawingHere) { trackEnd(); ghostAnchor = null; ghostEndedAt = System.currentTimeMillis() }
+                        drawingHere = false
+                    },
                 )
             },
     ) {
@@ -273,7 +315,7 @@ fun HourGrid(
             val gridStart by rememberUpdatedState(h0)
             fun startOf(i: Instance) = Dates.toMinutes(i.start!!)
             fun lenOf(i: Instance) = (i.end?.let(Dates::toMinutes) ?: (startOf(i) + 60)) - startOf(i)
-            fun movedStart(i: Instance) = (startOf(i) + snap(dy / hourPx * 60f)).coerceIn(0, 24 * 60 - lenOf(i) - 1)
+            fun movedStart(i: Instance) = (startOf(i) + snap(dy / hourPx * 60f)).coerceIn(0, (24 * 60 - lenOf(i) - 1) / 15 * 15)
             fun resizedEnd(i: Instance) = (startOf(i) + lenOf(i) + snap(resizeDy / hourPx * 60f)).coerceIn(startOf(i) + 15, 24 * 60 - 1)
             fun isAbove(i: Instance) = (startOf(i) - gridStart * 60) / 60f * hourPx + dy < -hourPx / 2
             val newStart = movedStart(inst)
@@ -283,6 +325,8 @@ fun HourGrid(
             val isNow = date == app.today && nowMinute in st until en
             val blockH = maxOf(22.dp, HOUR * ((en - st) / 60f) - 2.dp)
             val shortBlock = blockH < 40.dp
+            val topPx by rememberUpdatedState(with(density) { (HOUR * ((st - h0 * 60) / 60f)).toPx() })
+            val handleTopPx by rememberUpdatedState(with(density) { (HOUR * ((st - h0 * 60) / 60f) + blockH - if (shortBlock) 5.dp else 14.dp).toPx() })
             Column(
                 Modifier
                     .zIndex(if (dragging) 5f else 1f)
@@ -295,13 +339,18 @@ fun HourGrid(
                     .border(1.dp, if (dragging || app.highlight == inst.key) t.accent else t.border, RoundedCornerShape(6.dp))
                     .pointerInputDrag(
                         key = inst.key,
-                        onStart = { dragging = true; lastStep = 0; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
-                        onDrag = { d ->
-                            dy += d
-                            val step = snap(dy / hourPx * 60f)
-                            if (step != lastStep) { lastStep = step; haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+                        onStart = { o ->
+                            dragging = true; lastStep = 0; haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            // may scroll up past the grid: dropping above it makes a day task
+                            trackStart(gridRootY + topPx + o.y, withinGrid = false) { d ->
+                                dy = d
+                                val step = snap(dy / hourPx * 60f)
+                                if (step != lastStep) { lastStep = step; haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+                            }
                         },
+                        onDrag = { d -> trackMove(d) },
                         onEnd = {
+                            trackEnd()
                             val i = cur
                             val toTasks = isAbove(i)
                             val ns = movedStart(i)
@@ -309,7 +358,7 @@ fun HourGrid(
                             if (toTasks) onDropToTasks(i)
                             else if (ns != startOf(i)) app.editInst(i, Patch(time = Dates.fromMinutes(ns) to Dates.fromMinutes(ns + lenOf(i))), "moved")
                         },
-                        onCancel = { dragging = false; dy = 0f },
+                        onCancel = { trackEnd(); dragging = false; dy = 0f },
                     )
                     .clickable { app.editing = inst.key }
                     .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -350,12 +399,17 @@ fun HourGrid(
                     .height(if (shortBlock) 10.dp else 16.dp)
                     .pointerInputResize(
                         key = inst.key,
-                        onDrag = { d ->
-                            resizeDy += d
-                            val step = snap(resizeDy / hourPx * 60f)
-                            if (step != lastStep) { lastStep = step; haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+                        onStart = { o ->
+                            lastStep = 0
+                            trackStart(gridRootY + handleTopPx + o.y, withinGrid = true) { d ->
+                                resizeDy = d
+                                val step = snap(resizeDy / hourPx * 60f)
+                                if (step != lastStep) { lastStep = step; haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+                            }
                         },
+                        onDrag = { d -> trackMove(d) },
                         onEnd = {
+                            trackEnd()
                             val i = cur
                             val ne = resizedEnd(i)
                             resizeDy = 0f
@@ -370,12 +424,21 @@ fun HourGrid(
     }
 }
 
+/** The finger of the gesture under way, in root px, and how far the day scrolled under it. */
+private class EdgeTrack {
+    var start = 0f
+    var finger = 0f
+    var scrolled = 0f
+    var withinGrid = true
+    var onFollow: (Float) -> Unit = {}
+}
+
 private fun Modifier.pointerInputDrag(
-    key: Any, onStart: () -> Unit, onDrag: (Float) -> Unit, onEnd: () -> Unit, onCancel: () -> Unit,
+    key: Any, onStart: (Offset) -> Unit, onDrag: (Float) -> Unit, onEnd: () -> Unit, onCancel: () -> Unit,
 ) = this.then(
     Modifier.pointerInput(key) {
         detectDragGesturesAfterLongPress(
-            onDragStart = { onStart() },
+            onDragStart = onStart,
             onDrag = { change, amount -> change.consume(); onDrag(amount.y) },
             onDragEnd = onEnd,
             onDragCancel = onCancel,
@@ -383,9 +446,10 @@ private fun Modifier.pointerInputDrag(
     },
 )
 
-private fun Modifier.pointerInputResize(key: Any, onDrag: (Float) -> Unit, onEnd: () -> Unit) = this.then(
+private fun Modifier.pointerInputResize(key: Any, onStart: (Offset) -> Unit, onDrag: (Float) -> Unit, onEnd: () -> Unit) = this.then(
     Modifier.pointerInput(key) {
         detectVerticalDragGestures(
+            onDragStart = onStart,
             onVerticalDrag = { change, amount -> change.consume(); onDrag(amount) },
             onDragEnd = onEnd,
             onDragCancel = onEnd,
