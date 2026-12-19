@@ -31,7 +31,7 @@ export function parseIngredients(text: string): Ingredient[] {
     const line = raw
       .trim()
       .replace(/^[-*•]\s*/, '')
-      .replace(/^(\d+)\/([1-9]\d*)(?=\s)/, (_, a, b) => String(Math.round((+a / +b) * 100) / 100))
+      .replace(/^(\d+)\/([1-9]\d*)(?=[\s,])/, (_, a, b) => String(Math.round((+a / +b) * 100) / 100))
     const p = parseShopInput(line)
     if (!p.title) continue
     const id = shopItemId(p.title)

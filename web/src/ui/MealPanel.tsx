@@ -129,7 +129,7 @@ export function MealPanel(props: { date: LocalDate; slot: MealSlot; pick?: boole
               <For each={parseIngredients(r().ingredients)}>
                 {(g) => (
                   <li>
-                    {g.title} <span class="muted">{scaleQuantity(g.quantity, planned()?.doses ?? 1)}</span>
+                    {[scaleQuantity(g.quantity, planned()?.doses ?? 1), g.title].filter(Boolean).join(', ')}
                   </li>
                 )}
               </For>

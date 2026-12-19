@@ -1429,9 +1429,6 @@ label.check-label {
 .recipe-choices .suggestion {
   justify-content: space-between;
 }
-.recipe-row .shop-note {
-  flex: none;
-}
 select {
   font: inherit;
   color: var(--text);

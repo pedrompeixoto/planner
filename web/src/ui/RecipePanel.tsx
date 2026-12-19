@@ -30,7 +30,7 @@ export function RecipePanel(props: { id: string }) {
   const toggle = (s: MealSlot) => setSlots(MEAL_SLOTS.filter((x) => (x === s ? !slots().includes(x) : slots().includes(x))))
   const read = () =>
     parseIngredients(ingredients())
-      .map((g) => [g.title, g.quantity].filter(Boolean).join(' '))
+      .map((g) => [g.quantity, g.title].filter(Boolean).join(', '))
       .join(' · ')
 
   return (
@@ -53,12 +53,12 @@ export function RecipePanel(props: { id: string }) {
         </For>
       </div>
       <label>
-        Ingredients for one dose, one per line
+        Ingredients for one dose, one per line: quantity, ingredient
         <textarea
           ref={area}
           rows={9}
           value={ingredients()}
-          placeholder={'500g flour #baking\n2 eggs\nsalt'}
+          placeholder={'500 g, flour #baking\n2 cans, tomatoes\nsalt'}
           onInput={(e) => setIngredients(e.currentTarget.value)}
         />
         <small class="field-hint">{read() || 'Each line goes on the shopping list when the recipe is planned'}</small>

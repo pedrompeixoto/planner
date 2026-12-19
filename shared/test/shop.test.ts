@@ -53,6 +53,17 @@ describe('parseShopInput', () => {
     ['7up', '7up', null, null],
     ['  greek   yogurt ', 'Greek yogurt', null, null],
     ['2', '2', null, null],
+    ['500g, flour', 'Flour', '500 g', null],
+    ['1,5 l, water', 'Water', '1,5 l', null],
+    ['2,milk', 'Milk', '2', null],
+    ['2 cans, peeled  tomatoes #tins', 'Peeled tomatoes', '2 cans', 'Tins'],
+    ['a pinch, salt', 'Salt', 'a pinch', null],
+    ['Tomatoes, 2 Cans', 'Tomatoes', '2 cans', null],
+    ['flour,500g', 'Flour', '500 g', null],
+    ['chicken, diced', 'Chicken, diced', null, null],
+    ['500 g chicken, diced', 'Chicken, diced', '500 g', null],
+    ['7up, lemon', '7up, lemon', null, null],
+    ['milk,', 'Milk,', null, null],
   ])('%s', (text, title, quantity, aisle) => {
     expect(parseShopInput(text)).toEqual({ title, quantity, aisle })
   })

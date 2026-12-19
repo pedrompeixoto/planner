@@ -25,7 +25,12 @@ const BIG: Record<string, string> = { g: 'kg', ml: 'l' }
 /** Spoons in ml, to take them out of a bottle. */
 const SPOON: Record<string, number> = { tbsp: 15, tsp: 5 }
 const SEP = ' + '
-const AMOUNT = /^(\d+(?:[.,]\d+)?)\s*([a-z]*)$/i
+const AMOUNT = /^(\d+(?:[.,]\d+)?)\s*(\p{L}[\p{L} .]*)?$/u
+/** Units amounts are added in; any other word is counted as it is: "2 cans". */
+const BASES = new Set(Object.values(UNIT).map(([base]) => base))
+const singular = (word: string) =>
+  /(ch|sh|x|ss)es$/.test(word) ? word.slice(0, -2) : word.length > 3 && /[^s]s$/.test(word) ? word.slice(0, -1) : word
+const plural = (word: string) => word + (/(ch|sh|x|ss)$/.test(word) ? 'es' : 's')
 /** Less than this is nothing (rounding). */
 const NOTHING = 0.005
 
@@ -37,15 +42,19 @@ interface Amounts {
   /** units and texts in order, for showing */
   order: string[]
   comma: boolean
+  /** counted words written in the plural: "cans" → can */
+  plurals: Set<string>
 }
 
 function read(quantities: string[], spoonsAsMl = false): Amounts {
-  const a: Amounts = { sums: new Map(), texts: [], order: [], comma: false }
+  const a: Amounts = { sums: new Map(), texts: [], order: [], comma: false, plurals: new Set() }
   for (const part of quantities.flatMap((q) => q.split(SEP))) {
     const t = part.trim()
     if (!t) continue
     const m = AMOUNT.exec(t)
-    let unit = m && UNIT[m[2]!.toLowerCase()]
+    const word = (m?.[2] ?? '').toLowerCase().trim()
+    let unit: [string, number] | null = m && (UNIT[word] ?? [singular(word), 1])
+    if (unit && unit[0] !== word && !BASES.has(unit[0])) a.plurals.add(unit[0])
     if (!unit) {
       if (!a.texts.includes(t)) {
         a.texts.push(t)
@@ -61,19 +70,19 @@ function read(quantities: string[], spoonsAsMl = false): Amounts {
   return a
 }
 
-function number(n: number, unit: string, comma: boolean): string {
+function number(n: number, unit: string, comma: boolean, plurals: Set<string>): string {
   const big = BIG[unit]
   const isBig = !!big && n >= 1000
   const s = String(isBig ? Math.round(n) / 1000 : Math.round(n * 100) / 100)
-  const u = isBig ? big : unit
+  const u = isBig ? big : n > 1 && plurals.has(unit) ? plural(unit) : unit
   return (comma ? s.replace('.', ',') : s) + (u ? ' ' + u : '')
 }
 
 const show = (a: Amounts): string =>
-  a.order.map((k) => (k.startsWith('unit:') ? number(a.sums.get(k.slice(5))!, k.slice(5), a.comma) : k.slice(5))).join(SEP)
+  a.order.map((k) => (k.startsWith('unit:') ? number(a.sums.get(k.slice(5))!, k.slice(5), a.comma, a.plurals) : k.slice(5))).join(SEP)
 
-const ofSums = (entries: [string, number][], comma: boolean): string =>
-  entries.filter(([, n]) => n >= NOTHING).map(([u, n]) => number(n, u, comma)).join(SEP)
+const ofSums = (entries: [string, number][], comma: boolean, plurals: Set<string>): string =>
+  entries.filter(([, n]) => n >= NOTHING).map(([u, n]) => number(n, u, comma, plurals)).join(SEP)
 
 /** 200 g + 300 g → "500 g"; amounts that don't add up stay apart: "2 + 500 g". Text is kept as it is. */
 export const addQuantities = (quantities: string[]): string => show(read(quantities))
@@ -108,6 +117,7 @@ export function takeQuantity(have: string | null, want: string): Taken {
     w = read([want], true)
   }
   const comma = h.comma || w.comma
+  const plurals = new Set([...h.plurals, ...w.plurals])
   const used: [string, number][] = []
   const missing: [string, number][] = []
   for (const [unit, n] of w.sums) {
@@ -121,7 +131,7 @@ export function takeQuantity(have: string | null, want: string): Taken {
     used.push([unit, took])
     missing.push([unit, n - took])
   }
-  return { left: ofSums([...h.sums], comma) || null, used: ofSums(used, comma), missing: ofSums(missing, comma) || null }
+  return { left: ofSums([...h.sums], comma, plurals) || null, used: ofSums(used, comma, plurals), missing: ofSums(missing, comma, plurals) || null }
 }
 
 /** What to buy for what's missing: whole packs ("300 g" in packs of "1 kg" → "1 kg"), whole pieces. */
@@ -132,10 +142,10 @@ export function roundToPack(missing: string, pack: string): string {
   if (p.sums.has('ml') && [...m.sums.keys()].some((u) => SPOON[u])) m = read([missing], true)
   const size = p.sums.size === 1 && !p.texts.length ? [...p.sums][0]! : null
   for (const [unit, n] of m.sums) {
-    const one = size && size[0] === unit && size[1] > 0 ? size[1] : unit === '' ? 1 : 0
+    const one = size && size[0] === unit && size[1] > 0 ? size[1] : unit === '' || !BASES.has(unit) ? 1 : 0
     if (one) m.sums.set(unit, Math.ceil(n / one - 1e-9) * one)
   }
-  return show({ ...m, comma: m.comma || p.comma })
+  return show({ ...m, comma: m.comma || p.comma, plurals: new Set([...m.plurals, ...p.plurals]) })
 }
 
 /** What's at home after adding `amount`. No amount, or only spoons of it: just "some". */

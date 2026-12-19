@@ -35,10 +35,27 @@ export interface ShopInput {
 const UNITS = ['g', 'kg', 'mg', 'ml', 'cl', 'dl', 'l', 'lb', 'lbs', 'oz', 'tbsp', 'tsp', 'cup', 'cups', 'x']
 const QTY = new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(${UNITS.join('|')})?\\s+(?=\\S)`, 'i')
 const AISLE = /(?:^|\s)#([^\s#]+)/
+/** not the comma of 1,5 */
+const COMMA = /,(?!\d)|(?<!\d),/
+const COUNTED = /^(\d+(?:[.,]\d+)?)(\s*)(\p{L}[\p{L} .]*)?$/u
+
+/** What stands before a comma, if it's an amount: "500g" → "500 g", "2 cans", "a pinch"; else null. */
+function amountOnly(text: string): string | null {
+  const t = text.trim().replace(/\s+/g, ' ')
+  if (/^(a|an|half) \S/i.test(t)) return t.toLowerCase()
+  const m = COUNTED.exec(t)
+  if (!m) return null
+  const words = (m[3] ?? '').toLowerCase()
+  if (!words || words === 'x') return m[1]!
+  if (UNITS.includes(words)) return `${m[1]} ${words}`
+  // "7up" is a name, and so is "500 g chicken" in "500 g chicken, diced"
+  return m[2] && !UNITS.includes(words.split(' ')[0]!) ? `${m[1]} ${words}` : null
+}
 
 /**
  * `2 milk` → Milk ×2; `500g flour` → Flour, "500 g"; `batteries #hardware` → aisle Hardware.
- * A number glued to a word ("7up") is part of the name.
+ * A number glued to a word ("7up") is part of the name. A comma splits them too, with any word for the
+ * amount and in either order: `2 cans, tomatoes`, `tomatoes, 2 cans`.
  */
 export function parseShopInput(text: string): ShopInput {
   let s = text.trim()
@@ -49,8 +66,15 @@ export function parseShopInput(text: string): ShopInput {
     s = (s.slice(0, a.index) + s.slice(a.index + a[0].length)).trim()
   }
   let quantity: string | null = null
+  const comma = COMMA.exec(s)
+  const sides = comma ? [s.slice(0, comma.index).trim(), s.slice(comma.index + 1).trim()] : []
+  const before = sides[1] ? amountOnly(sides[0]!) : null
+  const after = sides[0] && before === null && /^\d/.test(sides[1] ?? '') ? amountOnly(sides[1]!) : null
   const q = QTY.exec(s)
-  if (q) {
+  if (before !== null || after !== null) {
+    quantity = before ?? after
+    s = before !== null ? sides[1]! : sides[0]!
+  } else if (q) {
     const unit = q[2]?.toLowerCase()
     quantity = unit && unit !== 'x' ? `${q[1]} ${unit}` : (q[1] ?? '')
     s = s.slice(q[0].length)

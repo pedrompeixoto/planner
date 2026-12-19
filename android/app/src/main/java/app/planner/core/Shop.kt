@@ -29,7 +29,24 @@ object Shop {
     private val QTY = Regex("^(\\d+(?:[.,]\\d+)?)\\s*(${UNITS.joinToString("|")})?\\s+(?=\\S)", RegexOption.IGNORE_CASE)
     private val AISLE = Regex("(?:^|\\s)#([^\\s#]+)")
 
-    /** `2 milk` → Milk ×2; `500g flour` → Flour, "500 g"; `batteries #hardware` → aisle Hardware. */
+    /** not the comma of 1,5 */
+    private val COMMA = Regex(",(?!\\d)|(?<!\\d),")
+    private val COUNTED = Regex("^(\\d+(?:[.,]\\d+)?)(\\s*)(\\p{L}[\\p{L} .]*)?$")
+    private val SOME = Regex("^(a|an|half) \\S", RegexOption.IGNORE_CASE)
+
+    /** What stands before a comma, if it's an amount: "500g" → "500 g", "2 cans", "a pinch"; else null. */
+    private fun amountOnly(text: String): String? {
+        val t = text.trim().replace(SPACES, " ")
+        if (SOME.containsMatchIn(t)) return t.lowercase()
+        val (n, space, w) = COUNTED.find(t)?.destructured ?: return null
+        val words = w.lowercase()
+        if (words.isEmpty() || words == "x") return n
+        if (words in UNITS) return "$n $words"
+        // "7up" is a name, and so is "500 g chicken" in "500 g chicken, diced"
+        return if (space.isNotEmpty() && words.substringBefore(' ') !in UNITS) "$n $words" else null
+    }
+
+    /** A comma splits amount and name too, with any word for the amount: `2 cans, tomatoes`, `tomatoes, 2 cans`. `2 milk` → Milk ×2; `500g flour` → Flour, "500 g"; `batteries #hardware` → aisle Hardware. */
     fun parse(text: String): Input {
         var s = text.trim()
         var aisle: String? = null
@@ -38,7 +55,15 @@ object Shop {
             s = (s.substring(0, a.range.first) + s.substring(a.range.last + 1)).trim()
         }
         var quantity: String? = null
-        QTY.find(s)?.let { q ->
+        val comma = COMMA.find(s)?.range?.first
+        val left = comma?.let { s.substring(0, it).trim() } ?: ""
+        val right = comma?.let { s.substring(it + 1).trim() } ?: ""
+        val before = if (right.isNotEmpty()) amountOnly(left) else null
+        val after = if (left.isNotEmpty() && before == null && right.firstOrNull()?.isDigit() == true) amountOnly(right) else null
+        if (before != null || after != null) {
+            quantity = before ?: after
+            s = if (before != null) right else left
+        } else QTY.find(s)?.let { q ->
             val unit = q.groups[2]?.value?.lowercase()
             quantity = if (unit != null && unit != "x") "${q.groupValues[1]} $unit" else q.groupValues[1]
             s = s.substring(q.range.last + 1)

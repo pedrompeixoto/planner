@@ -89,6 +89,10 @@ describe('quantities', () => {
     [['a bunch', '', 'a bunch', '2'], 'a bunch + 2'],
     [['', ''], ''],
     [['1 cup', '2 cups'], '3 cup'],
+    [['1 can', '2 Cans'], '3 cans'],
+    [['1 box', '2 boxes'], '3 boxes'],
+    [['2 large', '2 large'], '4 large'],
+    [['2 fatias', '1 fatia'], '3 fatias'],
   ])('%j → %s', (qs, sum) => expect(addQuantities(qs)).toBe(sum))
   it('scales', () => {
     expect(scaleQuantity('500 g', 2)).toBe('1 kg')
@@ -110,6 +114,8 @@ describe('quantities', () => {
     ['1 l', '2 tbsp', '970 ml', '30 ml', null],
     ['1 kg', '1 tsp', '1 kg', '', null], // a spoon of it: covered
     ['2 tbsp', '3 tsp', '15 ml', '15 ml', null],
+    ['3 cans', '1 can', '2 cans', '1 can', null],
+    ['2 cans', '300 g', '2 cans', '', '300 g'],
   ])('%j minus %j', (have, want, left, used, missing) => expect(takeQuantity(have, want)).toEqual({ left, used, missing }))
   it.each([
     ['300 g', '1 kg', '1 kg'],
@@ -122,6 +128,7 @@ describe('quantities', () => {
     ['2 tbsp', '750 ml', '750 ml'],
     ['2 + 300 g', '500 g', '2 + 500 g'],
     ['300 g', '2', '300 g'],
+    ['1.5 cans', '', '2 cans'],
   ])('%j in packs of %j → %s', (missing, pack, buy) => expect(roundToPack(missing, pack)).toBe(buy))
   it('restock', () => {
     expect(restock('200 g', '1 kg')).toBe('1.2 kg')
@@ -133,7 +140,7 @@ describe('quantities', () => {
 
 describe('parseIngredients', () => {
   it('one per line, bullets and fractions, the same thing added up', () => {
-    expect(parseIngredients('- 500g flour #baking\n\n• 1/2 onion\n2 tbsp oil\nsalt\n250 g Flour')).toEqual([
+    expect(parseIngredients('- 500g flour #baking\n\n• 1/2, onion\n2 tbsp, oil\nsalt\n250 g Flour')).toEqual([
       { id: 'shop:flour', title: 'Flour', quantity: '750 g', aisle: 'Baking' },
       { id: 'shop:onion', title: 'Onion', quantity: '0.5', aisle: '' },
       { id: 'shop:oil', title: 'Oil', quantity: '2 tbsp', aisle: '' },

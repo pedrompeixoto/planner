@@ -22,7 +22,12 @@ object Quantity {
     /** Spoons in ml, to take them out of a bottle. */
     private val SPOON = mapOf("tbsp" to 15.0, "tsp" to 5.0)
     private const val SEP = " + "
-    private val AMOUNT = Regex("^(\\d+(?:[.,]\\d+)?)\\s*([a-z]*)$", RegexOption.IGNORE_CASE)
+    private val AMOUNT = Regex("^(\\d+(?:[.,]\\d+)?)\\s*(\\p{L}[\\p{L} .]*)?$")
+    /** Units amounts are added in; any other word is counted as it is: "2 cans". */
+    private val BASES = UNIT.values.map { it.first }.toSet()
+    private val ES = Regex("(ch|sh|x|ss)es$")
+    private fun singular(w: String) = if (ES.containsMatchIn(w)) w.dropLast(2) else if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) w.dropLast(1) else w
+    private fun plural(w: String) = w + if (listOf("ch", "sh", "x", "ss").any { w.endsWith(it) }) "es" else "s"
     /** Less than this is nothing (rounding). */
     private const val NOTHING = 0.005
 
@@ -31,6 +36,8 @@ object Quantity {
         val sums = LinkedHashMap<String, Double>()
         val order = ArrayList<Pair<Boolean, String>>()
         var comma = false
+        /** counted words written in the plural: "cans" → can */
+        val plurals = HashSet<String>()
         val hasText get() = order.any { !it.first }
         val hasSpoons get() = sums.keys.any { it in SPOON }
         val onlySpoons get() = sums.isNotEmpty() && sums.keys.all { it in SPOON }
@@ -42,7 +49,9 @@ object Quantity {
             val t = part.trim()
             if (t.isEmpty()) continue
             val m = AMOUNT.find(t)
-            var unit = m?.let { UNIT[it.groupValues[2].lowercase()] }
+            val word = m?.groupValues?.get(2)?.lowercase()?.trim() ?: ""
+            var unit = m?.let { UNIT[word] ?: (singular(word) to 1.0) }
+            if (unit != null && unit.first != word && unit.first !in BASES) a.plurals += unit.first
             if (unit == null) {
                 if (false to t !in a.order) a.order += false to t
                 continue
@@ -59,18 +68,18 @@ object Quantity {
     private fun decimals(n: Long, places: Int) = BigDecimal.valueOf(n, places).stripTrailingZeros().toPlainString()
     fun round2(n: Double): String = decimals(Math.round(n * 100), 2)
 
-    private fun format(n: Double, unit: String, comma: Boolean): String {
+    private fun format(n: Double, unit: String, comma: Boolean, plurals: Set<String>): String {
         val big = BIG[unit].takeIf { n >= 1000 }
         val s = (if (big != null) decimals(Math.round(n), 3) else round2(n)).let { if (comma) it.replace('.', ',') else it }
-        val u = big ?: unit
+        val u = big ?: if (n > 1 && unit in plurals) plural(unit) else unit
         return if (u.isEmpty()) s else "$s $u"
     }
 
-    private fun show(a: Amounts, comma: Boolean = a.comma) =
-        a.order.joinToString(SEP) { (isUnit, k) -> if (isUnit) format(a.sums.getValue(k), k, comma) else k }
+    private fun show(a: Amounts, comma: Boolean = a.comma, plurals: Set<String> = a.plurals) =
+        a.order.joinToString(SEP) { (isUnit, k) -> if (isUnit) format(a.sums.getValue(k), k, comma, plurals) else k }
 
-    private fun ofSums(sums: List<Pair<String, Double>>, comma: Boolean) =
-        sums.filter { it.second >= NOTHING }.joinToString(SEP) { (u, n) -> format(n, u, comma) }
+    private fun ofSums(sums: List<Pair<String, Double>>, comma: Boolean, plurals: Set<String>) =
+        sums.filter { it.second >= NOTHING }.joinToString(SEP) { (u, n) -> format(n, u, comma, plurals) }
 
     /** 200 g + 300 g → "500 g"; amounts that don't add up stay apart: "2 + 500 g". Text is kept as it is. */
     fun add(quantities: List<String>): String = show(read(quantities))
@@ -98,6 +107,7 @@ object Quantity {
             w = read(listOf(want), true)
         }
         val comma = h.comma || w.comma
+        val plurals = h.plurals + w.plurals
         val used = ArrayList<Pair<String, Double>>()
         val missing = ArrayList<Pair<String, Double>>()
         for ((unit, n) in w.sums) {
@@ -111,7 +121,7 @@ object Quantity {
             used += unit to took
             missing += unit to n - took
         }
-        return Taken(ofSums(h.sums.toList(), comma).ifEmpty { null }, ofSums(used, comma), ofSums(missing, comma).ifEmpty { null })
+        return Taken(ofSums(h.sums.toList(), comma, plurals).ifEmpty { null }, ofSums(used, comma, plurals), ofSums(missing, comma, plurals).ifEmpty { null })
     }
 
     /** What to buy for what's missing: whole packs ("300 g" in packs of "1 kg" → "1 kg"), whole pieces. */
@@ -122,10 +132,10 @@ object Quantity {
         if ("ml" in p.sums && m.hasSpoons) m = read(listOf(missing), true)
         val size = p.sums.entries.singleOrNull()?.takeIf { !p.hasText }
         for ((unit, n) in m.sums.toList()) {
-            val one = if (size != null && size.key == unit && size.value > 0) size.value else if (unit.isEmpty()) 1.0 else continue
+            val one = if (size != null && size.key == unit && size.value > 0) size.value else if (unit.isEmpty() || unit !in BASES) 1.0 else continue
             m.sums[unit] = ceil(n / one - 1e-9) * one
         }
-        return show(m, m.comma || p.comma)
+        return show(m, m.comma || p.comma, m.plurals + p.plurals)
     }
 
     /** What's at home after adding `amount`. No amount, or only spoons of it: just "some". */

@@ -148,6 +148,9 @@ A row per day, a column per meal, from today to the end of the week after next.
 
 ## Recipes (`7`)
 
+Grouped by meal; a recipe that suits several has a row under each. Ingredients are typed one per line as
+`quantity, ingredient`.
+
 `o` adds (name, then its panel opens), `Enter` opens, `cc` renames, `dd` deletes.
 
 ## At home (`8`)

@@ -251,7 +251,8 @@ interface ShopItem extends Envelope {
 ```
 
 - **Same name, same record.** Adding "milk" on two devices offline converges on `shop:milk`.
-- **Typing:** `2 milk` (quantity 2), `500g flour` (quantity "500 g"), `batteries #hardware`
+- **Typing:** `2 milk` (quantity 2), `500g flour` or `500 g, flour` (quantity "500 g"), `2 cans, tomatoes`
+  (any word for the amount needs the comma; `tomatoes, 2 cans` works too), `batteries #hardware`
   (aisle Hardware). A known item comes back with its aisle, quantity and note; one already on
   the list is not duplicated (a typed quantity or aisle updates it).
 - **List view:** to buy grouped by aisle (case-insensitive; alphabetical, "Other" last; oldest
@@ -279,7 +280,7 @@ interface Recipe extends Envelope {
   type: 'recipe'
   title: string
   slots: ('breakfast' | 'lunch' | 'dinner')[]   // the meals it suits
-  ingredients: string   // for one dose, one per line, typed like shopping items: "500g flour #baking"
+  ingredients: string   // for one dose, one per line, typed like shopping items: "500 g, flour #baking"
   steps: string
   createdAt: number
 }

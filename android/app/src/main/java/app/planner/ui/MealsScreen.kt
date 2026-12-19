@@ -301,19 +301,22 @@ private fun RecipesTab(app: AppState) {
             "5 breakfast recipes and 10 for lunch and dinner fill a whole plan.",
         color = t.muted, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clickable { app.quickAddPrefill = "" }.padding(16.dp),
     ) else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = LocalDockInset.current)) {
-        items(recipes, key = { it.id }) { r ->
-            Row(
-                Modifier.fillMaxWidth().clickable { app.recipeOpen = r.id }.heightIn(min = 54.dp).padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(r.title, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(slotNames(r).ifEmpty { "No meal: never picked" }, color = t.muted, fontSize = 12.sp)
+        // a recipe that suits several meals is listed under each
+        for (slot in Meals.SLOTS + null) {
+            val group = recipes.filter { if (slot != null) slot in it.slots else it.slots.isEmpty() }
+            if (group.isEmpty()) continue
+            item(key = "slot:$slot") { SectionTitle(slot?.let(::slotLabel) ?: "No meal: never picked") }
+            items(group, key = { "$slot:${it.id}" }) { r ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { app.recipeOpen = r.id }.heightIn(min = 48.dp).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(r.title, Modifier.weight(1f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val n = planned[r.id] ?: 0
+                    val info = if (r.ingredients.isBlank()) "no ingredients" else if (n > 0) "planned $n×" else ""
+                    if (info.isNotEmpty()) Text(info, color = t.muted, fontSize = 12.sp)
                 }
-                val n = planned[r.id] ?: 0
-                val info = if (r.ingredients.isBlank()) "no ingredients" else if (n > 0) "planned $n×" else ""
-                if (info.isNotEmpty()) Text(info, color = t.muted, fontSize = 12.sp)
-            }
+        }
         }
     }
 }
@@ -346,9 +349,9 @@ private fun RecipeSheet(app: AppState, r: Recipe, onClose: () -> Unit) {
             }
             OutlinedTextField(
                 ingredients, { ingredients = it }, Modifier.fillMaxWidth(), minLines = 5,
-                label = { Text("Ingredients for one dose, one per line") }, placeholder = { Text("500g flour #baking\n2 eggs\nsalt") },
+                label = { Text("Ingredients for one dose: quantity, ingredient") }, placeholder = { Text("500 g, flour #baking\n2 cans, tomatoes\nsalt") },
             )
-            val read = Meals.ingredients(ingredients).joinToString(" · ") { listOf(it.title, it.quantity).filter(String::isNotEmpty).joinToString(" ") }
+            val read = Meals.ingredients(ingredients).joinToString(" · ") { listOf(it.quantity, it.title).filter(String::isNotEmpty).joinToString(", ") }
             if (read.isNotEmpty()) Text(read, color = t.muted, fontSize = 12.sp)
             OutlinedTextField(steps, { steps = it }, Modifier.fillMaxWidth(), minLines = 5, label = { Text("Steps") })
             Row(verticalAlignment = Alignment.CenterVertically) {

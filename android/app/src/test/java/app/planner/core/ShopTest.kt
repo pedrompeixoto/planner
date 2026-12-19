@@ -27,6 +27,17 @@ class ShopTest {
             Triple("7up", "7up", null to null),
             Triple("  greek   yogurt ", "Greek yogurt", null to null),
             Triple("2", "2", null to null),
+            Triple("500g, flour", "Flour", "500 g" to null),
+            Triple("1,5 l, water", "Water", "1,5 l" to null),
+            Triple("2,milk", "Milk", "2" to null),
+            Triple("2 cans, peeled  tomatoes #tins", "Peeled tomatoes", "2 cans" to "Tins"),
+            Triple("a pinch, salt", "Salt", "a pinch" to null),
+            Triple("Tomatoes, 2 Cans", "Tomatoes", "2 cans" to null),
+            Triple("flour,500g", "Flour", "500 g" to null),
+            Triple("chicken, diced", "Chicken, diced", null to null),
+            Triple("500 g chicken, diced", "Chicken, diced", "500 g" to null),
+            Triple("7up, lemon", "7up, lemon", null to null),
+            Triple("milk,", "Milk,", null to null),
         )
         for ((text, title, qa) in cases) assertEquals(text, Shop.Input(title, qa.first, qa.second), Shop.parse(text))
     }

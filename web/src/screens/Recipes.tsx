@@ -1,24 +1,42 @@
-// Your recipes, by name. The meal plan picks from them at random.
+// Your recipes, by meal and name. The meal plan picks from them at random.
 
-import { uuidv7, type Recipe } from '@planner/shared'
+import { MEAL_SLOTS, uuidv7, type Recipe } from '@planner/shared'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { store } from '../core/app'
 import { today } from '../core/clock'
 import { setting } from '../core/settings'
 import { InlineEdit } from '../ui/InlineEdit'
 import { useScreenKeys, type ListApi } from '../ui/list'
-import { slotNames } from '../ui/MealPanel'
+import { SLOT_LABEL } from '../ui/MealPanel'
 import { commitRecipes } from '../ui/meal-actions'
 import { RowMenu } from '../ui/RowMenu'
 import { askConfirm, editor, flash, setDetails, setEditor } from '../ui/state'
 
 const ADD_KEY = 'recipe:new'
 
+/** A recipe that suits several meals has a row under each. */
+interface Row {
+  key: string
+  r: Recipe
+}
+
 export function Recipes() {
-  const rows = createMemo(() => store.live('recipe').sort((a, b) => a.title.localeCompare(b.title)))
+  const all = createMemo(() => store.live('recipe').sort((a, b) => a.title.localeCompare(b.title)))
+  const groups = createMemo(() =>
+    [...MEAL_SLOTS, null]
+      .map((slot) => ({
+        name: slot ? SLOT_LABEL[slot] : 'No meal: never picked',
+        rows: all()
+          .filter((r) => (slot ? r.slots.includes(slot) : !r.slots.length))
+          .map((r): Row => ({ key: `${slot}:${r.id}`, r })),
+      }))
+      .filter((g) => g.rows.length),
+  )
+  const rows = createMemo(() => groups().flatMap((g) => g.rows))
+  /** a row's key, or a new recipe's id */
   const [cursorId, setCursorId] = createSignal<string | null>(null)
-  const cursor = createMemo(() => Math.max(0, rows().findIndex((r) => r.id === cursorId())))
-  const cur = (): Recipe | undefined => rows()[cursor()]
+  const cursor = createMemo(() => Math.max(0, rows().findIndex((x) => x.key === cursorId() || x.r.id === cursorId())))
+  const cur = (): Row | undefined => rows()[cursor()]
   /** how often each recipe is planned from today on */
   const planned = createMemo(() => {
     const n = new Map<string, number>()
@@ -46,7 +64,8 @@ export function Recipes() {
       },
     })
   }
-  async function remove(rs: Recipe[]) {
+  async function remove(picked: Row[]) {
+    const rs = [...new Set(picked.map((x) => x.r))]
     if (!rs.length) return
     const what = rs.length === 1 ? `"${rs[0]!.title}"` : `${rs.length} recipes`
     const n = rs.reduce((a, r) => a + (planned().get(r.id) ?? 0), 0)
@@ -55,9 +74,9 @@ export function Recipes() {
     commitRecipes(rs.map((r) => ({ ...r, deleted: true })), 'delete recipe')
     flash(`Deleted ${what} (u to undo)`)
   }
-  const edit = (r: Recipe, caret: 'start' | 'end' | 'all') =>
+  const edit = ({ key, r }: Row, caret: 'start' | 'end' | 'all') =>
     setEditor({
-      key: r.id,
+      key,
       text: r.title,
       caret,
       save: (t) => t.trim() && t.trim() !== r.title && commitRecipes([{ ...r, title: t.trim() }], 'rename'),
@@ -66,12 +85,12 @@ export function Recipes() {
   const api: ListApi = {
     len: () => rows().length,
     cursor,
-    setCursor: (i) => rows()[i] && setCursorId(rows()[i]!.id),
-    titleAt: (i) => rows()[i]?.title ?? '',
+    setCursor: (i) => rows()[i] && setCursorId(rows()[i]!.key),
+    titleAt: (i) => rows()[i]?.r.title ?? '',
     openBelow: openAdd,
     openAbove: openAdd,
     edit: (caret) => cur() && edit(cur()!, caret),
-    details: () => cur() && open(cur()!),
+    details: () => cur() && open(cur()!.r),
     remove: (count) => void remove(rows().slice(cursor(), cursor() + count)),
   }
   useScreenKeys('recipes', api)
@@ -81,7 +100,7 @@ export function Recipes() {
       <header class="screen-head">
         <h1>Recipes</h1>
         <Show when={rows().length}>
-          <span class="muted">{rows().length}</span>
+          <span class="muted">{all().length}</span>
         </Show>
       </header>
       <Show
@@ -102,24 +121,30 @@ export function Recipes() {
           and 10 for lunch and dinner fill a whole plan.
         </div>
       </Show>
-      <For each={rows()}>
-        {(r) => (
-          <div class="irow srow recipe-row" classList={{ cursor: cur()?.id === r.id }} onClick={() => setCursorId(r.id)} onDblClick={() => open(r)}>
-            <Show when={editor()?.key === r.id} fallback={<span class="title">{r.title}</span>}>
-              <InlineEdit editor={editor()!} />
-            </Show>
-            <span class="shop-note">{slotNames(r.slots) || 'no meal: never picked'}</span>
-            <span class="shop-qty">
-              {!r.ingredients ? 'no ingredients' : planned().get(r.id) ? `planned ${planned().get(r.id)}×` : ''}
-            </span>
-            <RowMenu
-              items={[
-                { label: 'Open', hint: 'Enter', run: () => open(r) },
-                { label: 'Delete', hint: 'dd', danger: true, run: () => void remove([r]) },
-              ]}
-              onOpen={() => setCursorId(r.id)}
-            />
-          </div>
+      <For each={groups()}>
+        {(g) => (
+          <>
+            <h3 class="section">{g.name}</h3>
+            <For each={g.rows}>
+              {({ key, r }) => (
+                <div class="irow srow recipe-row" classList={{ cursor: cur()?.key === key }} onClick={() => setCursorId(key)} onDblClick={() => open(r)}>
+                  <Show when={editor()?.key === key} fallback={<span class="title">{r.title}</span>}>
+                    <InlineEdit editor={editor()!} />
+                  </Show>
+                  <span class="shop-qty">
+                    {!r.ingredients ? 'no ingredients' : planned().get(r.id) ? `planned ${planned().get(r.id)}×` : ''}
+                  </span>
+                  <RowMenu
+                    items={[
+                      { label: 'Open', hint: 'Enter', run: () => open(r) },
+                      { label: 'Delete', hint: 'dd', danger: true, run: () => void remove([{ key, r }]) },
+                    ]}
+                    onOpen={() => setCursorId(key)}
+                  />
+                </div>
+              )}
+            </For>
+          </>
         )}
       </For>
     </div>

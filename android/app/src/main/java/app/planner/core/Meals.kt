@@ -17,7 +17,7 @@ object Meals {
     // ---- ingredients ---------------------------------------------------------------
 
     private val BULLET = Regex("^[-*•]\\s*")
-    private val FRACTION = Regex("^(\\d+)/([1-9]\\d*)(?=\\s)")
+    private val FRACTION = Regex("^(\\d+)/([1-9]\\d*)(?=[\\s,])")
 
     /** The recipe's lines: "- 1/2 onion" → Onion, 0.5. The same thing on two lines is added up. */
     fun ingredients(text: String): List<Shop.Ingredient> {

@@ -31,6 +31,10 @@ class MealsTest {
             listOf("a bunch", "", "a bunch", "2") to "a bunch + 2",
             listOf("", "") to "",
             listOf("1 cup", "2 cups") to "3 cup",
+            listOf("1 can", "2 Cans") to "3 cans",
+            listOf("1 box", "2 boxes") to "3 boxes",
+            listOf("2 large", "2 large") to "4 large",
+            listOf("2 fatias", "1 fatia") to "3 fatias",
         )
         for ((qs, sum) in cases) assertEquals(sum, Quantity.add(qs))
         assertEquals("1 kg", Quantity.scale("500 g", 2))
@@ -55,13 +59,15 @@ class MealsTest {
         check("1 l", "2 tbsp", "970 ml", "30 ml", null)
         check("1 kg", "1 tsp", "1 kg", "", null)
         check("2 tbsp", "3 tsp", "15 ml", "15 ml", null)
+        check("3 cans", "1 can", "2 cans", "1 can", null)
+        check("2 cans", "300 g", "2 cans", "", "300 g")
     }
 
     @Test fun packs() {
         for ((missing, pack, buy) in listOf(
             Triple("300 g", "1 kg", "1 kg"), Triple("1.2 kg", "1 kg", "2 kg"), Triple("1 kg", "1 kg", "1 kg"), Triple("7", "6", "12"),
             Triple("0.5", "", "1"), Triple("300 g", "", "300 g"), Triple("", "1 kg", "1 kg"), Triple("2 tbsp", "750 ml", "750 ml"),
-            Triple("2 + 300 g", "500 g", "2 + 500 g"), Triple("300 g", "2", "300 g"),
+            Triple("2 + 300 g", "500 g", "2 + 500 g"), Triple("300 g", "2", "300 g"), Triple("1.5 cans", "", "2 cans"),
         )) assertEquals("$missing in $pack", buy, Quantity.roundToPack(missing, pack))
         assertEquals("1.2 kg", Quantity.restock("200 g", "1 kg"))
         assertEquals("1 kg", Quantity.restock(null, "1 kg"))
@@ -76,7 +82,7 @@ class MealsTest {
             Shop.Ingredient("shop:oil", "Oil", "2 tbsp", ""),
             Shop.Ingredient("shop:salt", "Salt", "", ""),
         ),
-        Meals.ingredients("- 500g flour #baking\n\n• 1/2 onion\n2 tbsp oil\nsalt\n250 g Flour"),
+        Meals.ingredients("- 500g flour #baking\n\n• 1/2, onion\n2 tbsp, oil\nsalt\n250 g Flour"),
     )
 
     @Test fun leftoversRepeatTheLastCookedMeal() {
