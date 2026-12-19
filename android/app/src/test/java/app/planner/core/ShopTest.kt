@@ -52,8 +52,8 @@ class ShopTest {
     @Test fun viewGroupsByAisle() {
         val v = Shop.view(listItems)
         assertEquals(listOf("Dairy", "Produce", ""), v.aisles.map { it.name })
-        assertEquals(listOf("Yogurt", "Milk"), titles(v.aisles[0].items))
-        assertEquals(listOf("Eggs", "Bread"), titles(v.cart))
+        assertEquals(listOf("Yogurt", "Milk"), v.aisles[0].items.map { it.title })
+        assertEquals(listOf("Eggs", "Bread"), v.cart.map { it.title })
         assertEquals(4, v.toBuy)
         assertEquals(listOf("Dairy", "Produce"), Shop.aisles(listItems))
     }
@@ -110,11 +110,11 @@ class ShopTest {
         val back = Shop.toggleCart(c, 10)
         assertFalse(back.inCart); assertNull(back.cartedAt)
 
-        val cleared = Shop.clearCart(listOf(shop("Milk", inCart = true, cartedAt = 5, timesBought = 1), shop("Eggs")))
+        val cleared = Shop.clearCart(listOf(shop("Milk", inCart = true, cartedAt = 5, timesBought = 1), shop("Eggs")), emptySet())
         assertEquals(1, cleared.size)
         assertFalse(cleared[0].onList); assertFalse(cleared[0].inCart); assertEquals(2, cleared[0].timesBought)
 
-        assertEquals(listOf("Old"), titles(Shop.staleCart(listOf(shop("Old", inCart = true, cartedAt = 99), shop("New", inCart = true, cartedAt = 100)), 100)))
+        assertEquals(listOf("Old"), titles(Shop.staleCart(listOf(shop("Old", inCart = true, cartedAt = 99), shop("New", inCart = true, cartedAt = 100)), 100, emptySet())))
         val un = Shop.uncheckAll(listOf(shop("Milk", inCart = true, cartedAt = 5))).single()
         assertFalse(un.inCart); assertNull(un.cartedAt); assertTrue(un.onList)
     }

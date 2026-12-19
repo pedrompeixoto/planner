@@ -3,8 +3,9 @@ package app.planner.core
 import java.text.Normalizer
 
 /**
- * The shopping list: one list grouped by aisle, a cart you tick into in the store, and every item
- * ever bought remembered for suggestions. Port of shared/src/shop.ts; same cases in ShopTest.
+ * The shopping list and what's at home. The list is what you added plus what the planned meals need
+ * and isn't at home, grouped by aisle, with a cart you tick into in the store. Buying an ingredient of
+ * a recipe puts it at home. Every item ever bought is remembered for suggestions. Port of shared/src/shop.ts; same cases in ShopTest.
  */
 object Shop {
     /** Longest name kept: the id must stay under the envelope's 200 characters. */
@@ -54,44 +55,44 @@ object Shop {
             .filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
-    fun hasNeeds(it: ShopItem) = it.needs.isNotEmpty()
-    /** On the list because you put it there, not only for the meal plan. */
-    fun isOwn(it: ShopItem) = it.own || !hasNeeds(it)
+    /** Something the planned meals need, in total (Meals.needs). `id` = its shopping item. */
+    data class Ingredient(val id: String, val title: String, val quantity: String, val aisle: String)
 
-    /** How much to buy: what you typed plus what the planned meals need ("2", "700 g", "2 + 500 g"). */
-    fun quantity(it: ShopItem): String {
-        if (!hasNeeds(it)) return it.quantity
-        return Quantity.add(listOf(ownQuantity(it)) + it.needs.toSortedMap().values.map { n -> Quantity.scale(n.quantity, n.doses) })
+    /**
+     * A line of the list. `item`: the record, made up here (not stored yet) when only the meals want it;
+     * `amount`: how much to buy, in whole packs; `missing`: what the meals need that isn't at home, null = nothing.
+     */
+    data class Row(val item: ShopItem, val amount: String, val missing: String?) {
+        val id get() = item.id
+        val title get() = item.title
+    }
+    data class Aisle<T>(val name: String, val items: List<T>)
+    data class View(val aisles: List<Aisle<Row>>, val cart: List<Row>, val toBuy: Int)
+
+    /** The line for an item and / or a need; null when there's nothing to buy. */
+    fun row(record: ShopItem?, need: Ingredient?): Row? {
+        val known = record?.takeIf { !it.deleted }
+        val missing = need?.let { Quantity.take(known?.stock, it.quantity).missing }
+        val item = known ?: ShopItem(id = (need ?: return null).id, title = need.title, aisle = need.aisle, onList = false)
+        if (!item.onList && !item.inCart && missing == null) return null
+        val amount = if (item.inCart) item.buying ?: item.quantity
+            else Quantity.add(listOf(if (item.onList) item.quantity else "", if (missing == null) "" else Quantity.roundToPack(missing, item.pack)))
+        return Row(if (item.aisle.isEmpty() && need != null) item.copy(aisle = need.aisle) else item, amount, missing)
     }
 
-    /** Your own quantity, to edit it: empty when only the meal plan wants the item. */
-    fun ownQuantity(it: ShopItem) = if (isOwn(it)) it.quantity else ""
+    private fun <T> byAisle(rows: List<T>, order: Comparator<T>, of: (T) -> ShopItem): List<Aisle<T>> =
+        rows.groupBy { normalize(of(it).aisle) }.entries
+            .sortedWith { a, b -> if (a.key == "") 1 else if (b.key == "") -1 else a.key.compareTo(b.key) }
+            .map { (_, g) -> Aisle(of(g.first()).aisle.trim(), g.sortedWith(order)) }
 
-    /** Sets your own quantity; what the meals need stays on top of it. */
-    fun setOwnQuantity(it: ShopItem, quantity: String) = when {
-        !hasNeeds(it) -> it.copy(quantity = quantity)
-        quantity.isNotEmpty() -> it.copy(quantity = quantity, own = true)
-        else -> it.copy(own = false)
-    }
-
-    data class Aisle(val name: String, val items: List<ShopItem>)
-    data class View(val aisles: List<Aisle>, val cart: List<ShopItem>, val toBuy: Int)
-
-    private val byAdded = compareBy<ShopItem>({ it.addedAt }, { it.title })
+    private val byAdded = compareBy<Row>({ it.item.addedAt }, { it.title })
 
     /** To buy grouped by aisle (alphabetical, "Other" last, oldest added first), then the cart in order. */
-    fun view(items: Collection<ShopItem>): View {
-        val groups = LinkedHashMap<String, Pair<String, MutableList<ShopItem>>>()
-        val cart = mutableListOf<ShopItem>()
-        for (it in items) {
-            if (it.deleted || !it.onList) continue
-            if (it.inCart) { cart += it; continue }
-            groups.getOrPut(normalize(it.aisle)) { it.aisle.trim() to mutableListOf() }.second += it
-        }
-        val aisles = groups.entries
-            .sortedWith { a, b -> if (a.key == "") 1 else if (b.key == "") -1 else a.key.compareTo(b.key) }
-            .map { (_, g) -> Aisle(g.first, g.second.sortedWith(byAdded)) }
-        return View(aisles, cart.sortedWith(compareBy<ShopItem> { it.cartedAt ?: 0 }.then(byAdded)), aisles.sumOf { it.items.size })
+    fun view(items: Collection<ShopItem>, needs: Map<String, Ingredient> = emptyMap()): View {
+        val seen = items.mapTo(HashSet()) { it.id }
+        val rows = items.mapNotNull { row(it, needs[it.id]) } + needs.values.filter { it.id !in seen }.mapNotNull { row(null, it) }
+        val (cart, toBuy) = rows.partition { it.item.inCart }
+        return View(byAisle(toBuy, byAdded) { it.item }, cart.sortedWith(compareBy<Row> { it.item.cartedAt ?: 0 }.then(byAdded)), toBuy.size)
     }
 
     /** Aisles used by any known item, for the aisle picker. */
@@ -128,14 +129,12 @@ object Shop {
         if (p.title.isEmpty()) return AddResult(null, false, id)
         val known = existing?.takeIf { !it.deleted }
         if (known != null && known.onList) {
-            // there only for the meals: now it's yours too, so it stays if the meal changes
-            if (!isOwn(known)) return AddResult(known.copy(own = true, quantity = p.quantity ?: "", aisle = p.aisle ?: known.aisle), true, id)
             val changed = (p.quantity != null && p.quantity != known.quantity) || (p.aisle != null && p.aisle != known.aisle)
             return AddResult(if (changed) known.copy(quantity = p.quantity ?: known.quantity, aisle = p.aisle ?: known.aisle) else null, true, id)
         }
         if (known != null) return AddResult(
             known.copy(title = p.title, quantity = p.quantity ?: known.quantity, aisle = p.aisle ?: known.aisle,
-                onList = true, inCart = false, cartedAt = null, addedAt = now, needs = emptyMap(), own = true),
+                onList = true, inCart = false, cartedAt = null, buying = null, addedAt = now),
             false, id,
         )
         return AddResult(
@@ -144,15 +143,63 @@ object Shop {
         )
     }
 
-    fun toggleCart(it: ShopItem, now: Long) = if (it.inCart) it.copy(inCart = false, cartedAt = null) else it.copy(inCart = true, cartedAt = now)
-    fun remove(it: ShopItem) = it.copy(onList = false, inCart = false, cartedAt = null, needs = emptyMap(), own = true)
-    fun checkOut(it: ShopItem) = it.copy(onList = false, inCart = false, cartedAt = null, timesBought = it.timesBought + 1, needs = emptyMap(), own = true)
+    /** Into the cart (`buying` = how much) / back on the list. */
+    fun toggleCart(it: ShopItem, now: Long, buying: String = it.quantity) =
+        if (it.inCart) it.copy(inCart = false, cartedAt = null, buying = null) else it.copy(inCart = true, cartedAt = now, buying = buying)
 
-    private fun inCart(items: Collection<ShopItem>) = items.filter { !it.deleted && it.onList && it.inCart }
-    fun clearCart(items: Collection<ShopItem>) = inCart(items).map(::checkOut)
+    /** Off the list without buying it. What the meals need comes back: see [haveAtHome]. */
+    fun remove(it: ShopItem) = it.copy(onList = false, inCart = false, cartedAt = null, buying = null)
+
+    /** Off the list because it's there already: what the meals miss is added to what's at home. */
+    fun haveAtHome(r: Row) = remove(r.item).copy(stock = if (r.missing == null) r.item.stock else Quantity.restock(r.item.stock, r.missing))
+
+    /** Bought: off the list, counted for suggestions, and at home if a recipe uses it (or it's kept there already). */
+    fun checkOut(it: ShopItem, ingredients: Set<String>) = remove(it).copy(
+        timesBought = it.timesBought + 1,
+        stock = if (it.id in ingredients || it.stock != null) Quantity.restock(it.stock, it.buying ?: it.quantity) else null,
+    )
+
+    private fun inCart(items: Collection<ShopItem>) = items.filter { !it.deleted && it.inCart }
+    /** Everything in the cart is bought. `ingredients` = items your recipes use (Meals.items). */
+    fun clearCart(items: Collection<ShopItem>, ingredients: Set<String>) = inCart(items).map { checkOut(it, ingredients) }
     /** The cart empties itself at the end of the day: items ticked before `startOfToday` (epoch ms). */
-    fun staleCart(items: Collection<ShopItem>, startOfToday: Long) = inCart(items).filter { (it.cartedAt ?: 0) < startOfToday }.map(::checkOut)
-    fun uncheckAll(items: Collection<ShopItem>) = inCart(items).map { it.copy(inCart = false, cartedAt = null) }
+    fun staleCart(items: Collection<ShopItem>, startOfToday: Long, ingredients: Set<String>) =
+        inCart(items).filter { (it.cartedAt ?: 0) < startOfToday }.map { checkOut(it, ingredients) }
+    fun uncheckAll(items: Collection<ShopItem>) = inCart(items).map { it.copy(inCart = false, cartedAt = null, buying = null) }
+
+    /** The amount you can edit: in the cart, what you're buying; on the list, what you want besides the meals. */
+    fun rowQuantity(r: Row) = if (r.item.inCart) r.item.buying ?: r.item.quantity else if (r.item.onList) r.item.quantity else ""
+
+    fun setRowQuantity(r: Row, quantity: String, now: Long): ShopItem {
+        val q = quantity.trim()
+        return when {
+            r.item.inCart -> r.item.copy(buying = q)
+            r.missing == null -> r.item.copy(quantity = q)
+            q.isNotEmpty() -> r.item.copy(onList = true, quantity = q, addedAt = if (r.item.onList) r.item.addedAt else now)
+            else -> r.item.copy(onList = false)
+        }
+    }
+
+    // ---- at home -------------------------------------------------------------------
+
+    /** What's at home, by aisle and name. */
+    fun home(items: Collection<ShopItem>): List<Aisle<ShopItem>> =
+        byAisle(items.filter { !it.deleted && it.stock != null }, compareBy { it.title.lowercase() }) { it }
+
+    /** "1 kg rice" put at home, on top of what's there; without an amount it's just "some". Null if nothing typed. */
+    fun addToHome(text: String, existing: ShopItem?, now: Long): ShopItem? {
+        val p = parse(text)
+        if (p.title.isEmpty()) return null
+        val known = existing?.takeIf { !it.deleted } ?: ShopItem(id = id(p.title), title = p.title, onList = false, addedAt = now, createdAt = now)
+        return known.copy(
+            aisle = p.aisle ?: known.aisle,
+            stock = if (p.quantity == null && known.stock != null) known.stock else Quantity.restock(known.stock, p.quantity ?: ""),
+        )
+    }
+
+    /** Corrects the amount at home ("" = some); null = gone, finished or thrown away. */
+    fun setStock(it: ShopItem, stock: String?) = it.copy(stock = stock?.let { s -> Quantity.add(listOf(s)) })
+    fun setPack(it: ShopItem, pack: String) = it.copy(pack = Quantity.add(listOf(pack)))
 
     /** Renaming changes the id: the item under its new name + the old one tombstoned; onto a known item, merged. */
     fun rename(it: ShopItem, title: String, target: ShopItem?): List<ShopItem> {
@@ -166,17 +213,18 @@ object Shop {
         return listOf(
             t.copy(
                 title = name,
-                quantity = ownQuantity(it).ifEmpty { t.quantity },
+                quantity = it.quantity.ifEmpty { t.quantity },
                 aisle = it.aisle.ifEmpty { t.aisle },
                 note = it.note.ifEmpty { t.note },
                 onList = it.onList || t.onList,
                 inCart = if (fromIt) it.inCart else t.inCart,
                 cartedAt = if (fromIt) it.cartedAt else t.cartedAt,
                 timesBought = it.timesBought + t.timesBought,
+                stock = if (it.stock == null) t.stock else if (t.stock == null) it.stock else Quantity.add(listOf(it.stock, t.stock)),
+                pack = it.pack.ifEmpty { t.pack },
+                buying = if (fromIt) it.buying else t.buying,
                 addedAt = if (fromIt) it.addedAt else t.addedAt,
                 createdAt = minOf(it.createdAt, t.createdAt),
-                needs = t.needs + it.needs,
-                own = (it.onList && isOwn(it)) || (t.onList && isOwn(t)) || !(hasNeeds(it) || hasNeeds(t)),
             ),
             gone,
         )

@@ -263,6 +263,7 @@ fun GlassDock(app: AppState, haze: HazeState, modifier: Modifier = Modifier) {
         app.screen == Screen.TODO -> "Add a task" to { s -> app.addTask(s) }
         app.screen == Screen.HABITS -> "New habit — e.g. Gym 3/w or Read 10/m" to { s -> app.addHabit(s) }
         app.shopping -> "Add to the list — try 2 milk" to { s -> app.addShop(s) }
+        app.screen == Screen.MEALS && app.mealsTab == MealsTab.HOME -> "What you have — try 1 kg rice" to { s -> app.addHome(s) }
         app.screen == Screen.MEALS && app.mealsTab == MealsTab.RECIPES -> "New recipe — its name" to { s -> app.addRecipe(s) }
         else -> null
     }

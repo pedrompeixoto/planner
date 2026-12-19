@@ -7,7 +7,7 @@ import { today } from '../core/clock'
 import { formatShortDate, formatWeekRange } from '../ui/format'
 import { useScreenKeys, type ListApi } from '../ui/list'
 import { SLOT_LABEL } from '../ui/MealPanel'
-import { clearMeal, generate, leftovers, mealPlan, nextMonday, notCooking, reroll } from '../ui/meal-actions'
+import { clearMeal, generate, leftovers, mealPlan, nextMonday, notCooking, reroll, toggleCooked } from '../ui/meal-actions'
 import { askText, flash, setDetails } from '../ui/state'
 
 const WEEKS = 3
@@ -19,9 +19,16 @@ const [date, setDate] = createSignal<LocalDate>(today())
 const [col, setCol] = createSignal(0)
 
 export function Meals() {
+  const plan = createMemo(mealPlan)
+  const at = (d: LocalDate, s: MealSlot) => plan().get(mealId(d, s))
+  /** today, or yesterday while something planned there isn't ticked */
+  const first = () => {
+    const y = addDays(today(), -1)
+    return MEAL_SLOTS.some((s) => at(y, s)?.meal.kind === 'cook' && !at(y, s)!.meal.cooked) ? y : today()
+  }
   const days = createMemo<LocalDate[]>(() => {
-    const monday = addDays(startOfWeek(today()), shift() * 7)
-    return Array.from({ length: WEEKS * 7 }, (_, i) => addDays(monday, i)).filter((d) => shift() !== 0 || d >= today())
+    const monday = addDays(startOfWeek(shift() ? today() : first()), shift() * 7)
+    return Array.from({ length: WEEKS * 7 + (monday < startOfWeek(today()) && !shift() ? 7 : 0) }, (_, i) => addDays(monday, i)).filter((d) => shift() !== 0 || d >= first())
   })
   const weeks = createMemo(() => {
     const out: { monday: LocalDate; days: LocalDate[] }[] = []
@@ -32,8 +39,6 @@ export function Meals() {
     }
     return out
   })
-  const plan = createMemo(mealPlan)
-  const at = (d: LocalDate, s: MealSlot) => plan().get(mealId(d, s))
   const cursor = createMemo(() => Math.max(0, days().indexOf(date())))
   const cur = () => ({ date: days()[cursor()]!, slot: MEAL_SLOTS[col()]! })
 
@@ -71,6 +76,7 @@ export function Meals() {
     cursor,
     setCursor: (i) => days()[i] && setDate(days()[i]!),
     titleAt: (i) => MEAL_SLOTS.map((s) => at(days()[i]!, s)?.title ?? '').join(' '),
+    toggle: () => toggleCooked(cur().date, cur().slot),
     details: () => open(cur().date, cur().slot),
     remove: () => clearMeal(cur().date, cur().slot),
   }
@@ -133,11 +139,23 @@ export function Meals() {
                         classList={{
                           cursor: cur().date === d && cur().slot === s,
                           empty: !at(d, s),
+                          cooked: !!at(d, s)?.meal.cooked,
                           aside: at(d, s)?.meal.kind === 'leftovers' || at(d, s)?.meal.kind === 'out',
                         }}
                         title={at(d, s)?.title}
                         onClick={() => open(d, s)}
                       >
+                        <Show when={at(d, s)?.meal.kind === 'cook' && (d <= today() || at(d, s)!.meal.cooked)}>
+                          <span
+                            class="check round"
+                            classList={{ on: at(d, s)!.meal.cooked }}
+                            title="Cooked (x)"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              toggleCooked(d, s)
+                            }}
+                          />
+                        </Show>
                         <span class="title">{at(d, s)?.title ?? '—'}</span>
                         <Show when={(at(d, s)?.doses ?? 0) > 1}>
                           <span class="meal-doses">{at(d, s)!.doses} doses</span>

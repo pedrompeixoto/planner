@@ -79,9 +79,12 @@ data class Snapshot(
         )
     }
 
-    /** Changes to the plan or to recipes, plus the shopping list following them (Meals.withShopping). */
-    fun withShopping(today: String, now: Long, changes: List<Meal> = emptyList(), recipeChanges: List<Recipe> = emptyList()): List<Rec> =
-        Meals.withShopping(meals, recipes, shopItems, today, now, changes, recipeChanges)
+    /** Changes to the plan or to recipes, with what they give back to what's at home (Meals.writes). */
+    fun mealWrites(today: String, changes: List<Meal> = emptyList(), recipeChanges: List<Recipe> = emptyList()): List<Rec> =
+        Meals.writes(meals, shopItems, today, changes, recipeChanges)
+
+    /** What the meals still to cook need, by shopping item. */
+    fun needs(today: String) = Meals.needs(Meals.plan(meals.values, recipes), today)
 
     val rolloverDefault: Boolean
         get() = (settings["rolloverDefault"]?.takeIf { !it.deleted }?.value as? JsonPrimitive)?.booleanOrNull ?: true
@@ -188,7 +191,7 @@ class Repo(private val db: PlannerDb, val prefs: Prefs) {
         val from = Meals.autoFrom(today, s.mealPlanDay, s.mealPlanLast) ?: return
         if (s.recipes.values.none { !it.deleted }) return
         val changes = Meals.generate(s.meals, s.recipes.values, from, today, seed = from)
-        writeLocal(s.withShopping(today, now(), changes) + Setting(id = "mealPlanLast", value = JsonPrimitive(today)))
+        writeLocal(s.mealWrites(today, changes) + Setting(id = "mealPlanLast", value = JsonPrimitive(today)))
     }
 
     fun onLocalWrite(fn: () -> Unit) {

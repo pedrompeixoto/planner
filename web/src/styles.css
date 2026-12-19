@@ -1443,3 +1443,31 @@ select {
 .meal-panel label {
   flex: none;
 }
+.meal-cell.cooked .title {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.shop-need {
+  margin-right: 10px;
+  color: var(--border-strong);
+}
+.check-space {
+  width: 16px;
+  flex: none;
+}
+.meal-open {
+  display: flex;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.meal-open .muted {
+  width: 64px;
+  flex: none;
+  font-size: 12px;
+  line-height: 20px;
+}

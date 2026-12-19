@@ -3,7 +3,7 @@
 //
 // Layers stack: the top layer is asked first; a `modal` layer hides the ones below.
 // Counts: digits form a count unless a digit is bound and no count is pending
-// (so `1`–`7` switch screens, and counts like `8j` start with 8 or 9 — see the spec).
+// (so `1`–`8` switch screens, and counts like `9j` start with 9 — see the spec).
 
 import { createSignal } from 'solid-js'
 

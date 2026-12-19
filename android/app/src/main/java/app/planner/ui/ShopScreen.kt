@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -64,7 +65,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.planner.R
 import app.planner.core.Shop
-import app.planner.core.ShopItem
 import dev.chrisbanes.haze.HazeState
 
 /**
@@ -77,9 +77,13 @@ import dev.chrisbanes.haze.HazeState
 fun ShopScreen(app: AppState) {
     val t = LocalTokens.current
     val snap by app.repo.state.collectAsState()
-    val v = remember(snap.shopItems) { Shop.view(snap.shopItems.values) }
+    val needs = remember(snap.meals, snap.recipes, app.today) { snap.needs(app.today) }
+    val v = remember(snap.shopItems, needs) { Shop.view(snap.shopItems.values, needs) }
     var editing by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf<Shop.Row?>(null) }
+    /** What the planned meals miss would come straight back, so it's only taken off if it's at home already. */
+    val remove = { r: Shop.Row -> if (r.missing != null) asking = r else app.commit(listOf(Shop.remove(r.item)), "removed ${r.title}") }
     val now = { app.repo.now() }
 
     Column(Modifier.fillMaxSize()) {
@@ -90,7 +94,7 @@ fun ShopScreen(app: AppState) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = t.surface) {
                     DropdownMenuItem(
                         text = { Text("Clear the cart (${v.cart.size})") }, enabled = v.cart.isNotEmpty(),
-                        onClick = { menu = false; app.commit(Shop.clearCart(snap.shopItems.values), "cart cleared") },
+                        onClick = { menu = false; app.commit(Shop.clearCart(snap.shopItems.values, app.ingredientIds()), "cart cleared") },
                     )
                     DropdownMenuItem(
                         text = { Text("Uncheck all") }, enabled = v.cart.isNotEmpty(),
@@ -108,34 +112,43 @@ fun ShopScreen(app: AppState) {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
             v.aisles.forEach { a ->
                 item(key = "aisle:" + a.name) { SectionTitle(a.name.ifEmpty { "Other" }) }
-                items(a.items, key = { it.id }) { ShopRow(app, it, Modifier.animateItem(), onLong = { editing = it.id }) { app.repo.commit(listOf(Shop.toggleCart(it, now())), "in the cart") } }
+                items(a.items, key = { it.id }) { ShopRow(app, it, Modifier.animateItem(), onLong = { editing = it.id }, onRemove = remove) { app.repo.commit(listOf(Shop.toggleCart(it.item, now(), it.amount)), "in the cart") } }
             }
             if (v.cart.isNotEmpty()) {
                 item(key = "cart") {
                     Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) { SectionTitle("In the cart (${v.cart.size})") }
-                        TextButton(onClick = { app.commit(Shop.clearCart(snap.shopItems.values), "cart cleared") }, Modifier.padding(top = 8.dp)) {
+                        TextButton(onClick = { app.commit(Shop.clearCart(snap.shopItems.values, app.ingredientIds()), "cart cleared") }, Modifier.padding(top = 8.dp)) {
                             Text("Clear", color = t.muted)
                         }
                     }
                 }
-                items(v.cart, key = { it.id }) { ShopRow(app, it, Modifier.animateItem(), onLong = { editing = it.id }) { app.repo.commit(listOf(Shop.toggleCart(it, now())), "back on the list") } }
+                items(v.cart, key = { it.id }) { ShopRow(app, it, Modifier.animateItem(), onLong = { editing = it.id }, onRemove = remove) { app.repo.commit(listOf(Shop.toggleCart(it.item, now(), it.amount)), "back on the list") } }
             }
         }
     }
-    editing?.let { id -> snap.shopItems[id]?.takeIf { !it.deleted }?.let { ShopSheet(app, it) { editing = null } } }
+    editing?.let { id -> Shop.row(snap.shopItems[id], needs[id])?.let { ShopSheet(app, it, remove) { editing = null } } }
+    asking?.let { r ->
+        AlertDialog(
+            onDismissRequest = { asking = null },
+            text = { Text("The planned meals need ${r.title}${if (r.missing.isNullOrEmpty()) "" else " (${r.missing})"}. Have it at home already?", fontSize = 16.sp) },
+            confirmButton = { TextButton(onClick = { asking = null; app.commit(listOf(Shop.haveAtHome(r)), "${r.title}: at home") }) { Text("Have it") } },
+            dismissButton = { TextButton(onClick = { asking = null }) { Text("Keep on the list") } },
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ShopRow(app: AppState, it: ShopItem, modifier: Modifier, onLong: () -> Unit, onToggle: () -> Unit) {
+private fun ShopRow(app: AppState, row: Shop.Row, modifier: Modifier, onLong: () -> Unit, onRemove: (Shop.Row) -> Unit, onToggle: () -> Unit) {
     val t = LocalTokens.current
-    val item by rememberUpdatedState(it)
+    val it = row.item
+    val current by rememberUpdatedState(row)
     val swipe = rememberSwipeToDismissBoxState()
     // a swipe left takes it off the list (Undo in the snackbar); the row springs back for the next one
     LaunchedEffect(swipe.settledValue) {
         if (swipe.settledValue == SwipeToDismissBoxValue.EndToStart) {
-            app.commit(listOf(Shop.remove(item)), "removed ${item.title}")
+            onRemove(current)
             swipe.reset()
         }
     }
@@ -183,20 +196,24 @@ private fun ShopRow(app: AppState, it: ShopItem, modifier: Modifier, onLong: () 
                 )
                 if (it.note.isNotEmpty()) Text(it.note, color = t.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            val quantity = Shop.quantity(it)
-            if (quantity.isNotEmpty()) Text(quantity, color = t.muted, fontSize = 13.sp, fontFamily = Mono, modifier = Modifier.padding(start = 8.dp))
+            if (!it.inCart && !row.missing.isNullOrEmpty() && row.missing != row.amount)
+                Text("need ${row.missing}", color = t.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
+            if (row.amount.isNotEmpty()) Text(row.amount, color = t.muted, fontSize = 13.sp, fontFamily = Mono, modifier = Modifier.padding(start = 8.dp))
         }
     }
 }
 
-/** Long-press: name, quantity, aisle (chips of the ones in use), note; remove or forget. */
+/** Long-press: name, quantity, pack size, aisle (chips of the ones in use), note; remove or forget. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun ShopSheet(app: AppState, it: ShopItem, onClose: () -> Unit) {
+private fun ShopSheet(app: AppState, row: Shop.Row, onRemove: (Shop.Row) -> Unit, onClose: () -> Unit) {
+    val it = row.item
+    val planned = row.missing != null
     val t = LocalTokens.current
     val all = app.repo.state.value.shopItems.values
     var title by remember { mutableStateOf(it.title) }
-    var quantity by remember { mutableStateOf(Shop.ownQuantity(it)) }
+    var quantity by remember { mutableStateOf(Shop.rowQuantity(row)) }
+    var pack by remember { mutableStateOf(it.pack) }
     var aisle by remember { mutableStateOf(it.aisle) }
     var note by remember { mutableStateOf(it.note) }
     val aisles = remember { Shop.aisles(all) }
@@ -204,7 +221,7 @@ private fun ShopSheet(app: AppState, it: ShopItem, onClose: () -> Unit) {
     fun save() {
         onClose()
         val q = quantity.trim()
-        val fields = (if (q != Shop.ownQuantity(it)) Shop.setOwnQuantity(it, q) else it).copy(aisle = aisle.trim(), note = note.trim())
+        val fields = Shop.setPack(if (q != Shop.rowQuantity(row)) Shop.setRowQuantity(row, q, app.repo.now()) else it, pack).copy(aisle = aisle.trim(), note = note.trim())
         val renamed = if (title.trim() != it.title) Shop.rename(fields, title, app.repo.state.value.shopItems[Shop.id(title)]) else emptyList()
         val out = renamed.ifEmpty { if (fields != it) listOf(fields) else emptyList() }
         if (out.isNotEmpty()) app.repo.commit(out, "saved")
@@ -212,12 +229,16 @@ private fun ShopSheet(app: AppState, it: ShopItem, onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = { save() }, sheetState = sheet, containerColor = t.surface) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(title, { title = it }, Modifier.weight(1f), label = { Text("Item") }, singleLine = true)
+                OutlinedTextField(title, { title = it }, Modifier.weight(1f), label = { Text("Item") }, singleLine = true, enabled = !planned)
                 OutlinedTextField(quantity, { quantity = it }, Modifier.width(110.dp), label = { Text("Quantity") }, singleLine = true)
             }
-            if (Shop.hasNeeds(it)) Text(
-                "The planned meals need ${Shop.quantity(it.copy(own = false)).ifEmpty { "some" }}. A quantity here is on top of that.",
+            if (planned && !it.inCart) Text(
+                "The planned meals need ${row.missing.orEmpty().ifEmpty { "some" }}. A quantity here is on top of that.",
                 color = t.muted, fontSize = 12.sp,
+            )
+            OutlinedTextField(
+                pack, { pack = it }, Modifier.fillMaxWidth(), label = { Text("Sold in packs of") }, singleLine = true,
+                placeholder = { Text("e.g. 1 kg, or 6") },
             )
             Text("Aisle", color = t.muted, fontSize = 12.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -230,13 +251,14 @@ private fun ShopSheet(app: AppState, it: ShopItem, onClose: () -> Unit) {
             )
             OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Note") }, placeholder = { Text("e.g. the lactose-free one") })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (it.onList) OutlinedButton(onClick = { onClose(); app.commit(listOf(Shop.remove(it)), "removed ${it.title}") }) { Text("Remove") }
-                TextButton(onClick = { onClose(); app.commit(listOf(it.copy(deleted = true)), "forgot ${it.title}") }) { Text("Forget", color = t.danger) }
+                OutlinedButton(onClick = { onClose(); onRemove(row) }) { Text(if (planned) "Have it" else "Remove") }
+                if (!planned) TextButton(onClick = { onClose(); app.commit(listOf(it.copy(deleted = true)), "forgot ${it.title}") }) { Text("Forget", color = t.danger) }
                 Spacer(Modifier.weight(1f))
                 Button(onClick = { save() }) { Text("Save") }
             }
             Text(
-                "Remove takes it off the list; it's still suggested next time. Forget removes it for good.",
+                if (planned) "Have it: it's at home already, so it comes off the list."
+                else "Remove takes it off the list; it's still suggested next time. Forget removes it for good.",
                 color = t.muted, fontSize = 12.sp,
             )
         }
@@ -287,7 +309,7 @@ fun ShopSuggestions(app: AppState, haze: HazeState, text: String, onPicked: () -
 fun ShopLine(app: AppState) {
     val t = LocalTokens.current
     val snap by app.repo.state.collectAsState()
-    val n = snap.shopItems.values.count { !it.deleted && it.onList && !it.inCart }
+    val n = remember(snap.shopItems, snap.meals, snap.recipes, app.today) { Shop.view(snap.shopItems.values, snap.needs(app.today)).toBuy }
     if (n == 0) return
     Text(
         "🛒 $n to buy →", color = t.muted, fontSize = 14.sp,

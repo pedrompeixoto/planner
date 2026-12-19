@@ -1,8 +1,8 @@
 package app.planner.core
 
 /**
- * The meal plan: breakfast, lunch and dinner per day, filled at random from your recipes, and what it
- * puts on the shopping list. Port of shared/src/meals.ts; same cases in MealsTest.
+ * The meal plan: breakfast, lunch and dinner per day, filled at random from your recipes, what it
+ * still needs (for the shopping list), and taking a cooked meal's ingredients out of what's at home. Port of shared/src/meals.ts; same cases in MealsTest.
  */
 object Meals {
     val SLOTS = listOf("breakfast", "lunch", "dinner")
@@ -16,22 +16,19 @@ object Meals {
 
     // ---- ingredients ---------------------------------------------------------------
 
-    /** `id` = the shopping item it goes on. */
-    data class Ingredient(val id: String, val title: String, val quantity: String, val aisle: String)
-
     private val BULLET = Regex("^[-*•]\\s*")
     private val FRACTION = Regex("^(\\d+)/([1-9]\\d*)(?=\\s)")
 
     /** The recipe's lines: "- 1/2 onion" → Onion, 0.5. The same thing on two lines is added up. */
-    fun ingredients(text: String): List<Ingredient> {
-        val out = LinkedHashMap<String, Ingredient>()
+    fun ingredients(text: String): List<Shop.Ingredient> {
+        val out = LinkedHashMap<String, Shop.Ingredient>()
         for (raw in text.split("\n")) {
             val line = FRACTION.replace(BULLET.replaceFirst(raw.trim(), "")) { m -> Quantity.round2(m.groupValues[1].toDouble() / m.groupValues[2].toDouble()) }
             val p = Shop.parse(line)
             if (p.title.isEmpty()) continue
             val id = Shop.id(p.title)
             val had = out[id]
-            out[id] = Ingredient(
+            out[id] = Shop.Ingredient(
                 id, had?.title ?: p.title, Quantity.add(listOf(had?.quantity ?: "", p.quantity ?: "")),
                 had?.aisle?.ifEmpty { null } ?: p.aisle ?: "",
             )
@@ -135,7 +132,7 @@ object Meals {
 
     /**
      * Fills the empty meals of `days` days from `from` (never before today). With too few recipes the
-     * rest stays empty. `replace`: new random picks too, except the ones you chose and your marks.
+     * rest stays empty. `replace`: new random picks too, except the ones you chose or cooked and your marks.
      * Returns only the meals that change.
      */
     fun generate(meals: Map<String, Meal>, recipes: Collection<Recipe>, from: String, today: String, seed: String,
@@ -143,7 +140,7 @@ object Meals {
         val end = Dates.addDays(from, days.toLong())
         val inStretch = { d: String -> d >= from && d < end }
         val all = live(recipes)
-        fun replaced(m: Meal) = replace && m.kind == "cook" && !m.chosen && m.date >= today && inStretch(m.date)
+        fun replaced(m: Meal) = replace && m.kind == "cook" && !m.chosen && !m.cooked && m.date >= today && inStretch(m.date)
 
         val kept = HashMap<String, List<String>>()
         fun use(uses: HashMap<String, List<String>>, id: String, d: String) { uses[id] = (uses[id] ?: emptyList()) + d }
@@ -180,7 +177,7 @@ object Meals {
             val had = meals[id(date, slot)]
             val r = best[id(date, slot)]
             when {
-                r != null -> new(date, slot).copy(recipeId = r.id, title = r.title, listed = had?.listed)
+                r != null -> new(date, slot).copy(recipeId = r.id, title = r.title)
                 had != null && !had.deleted -> had.copy(deleted = true)
                 else -> null
             }
@@ -200,7 +197,7 @@ object Meals {
         val rnd = SeededRandom(seed)
         // asked for by hand: rather a recipe that's been used a lot than nothing
         val r = pick(pool, uses, date, { it in from..to }, rnd) ?: pool.getOrNull((rnd.next() * pool.size).toInt()) ?: return null
-        return new(date, slot).copy(recipeId = r.id, title = r.title, listed = had?.listed)
+        return new(date, slot).copy(recipeId = r.id, title = r.title)
     }
 
     // ---- the weekly run ----------------------------------------------------------------
@@ -215,89 +212,67 @@ object Meals {
         return if (last < run) Dates.addDays(Dates.startOfWeek(run), 7) else null
     }
 
-    // ---- the shopping list -----------------------------------------------------------
+    // ---- what the plan needs, and cooking --------------------------------------------
+
+    /** Everything the meals still to cook from today on need, added up, by shopping item. */
+    fun needs(plan: Map<String, Planned>, today: String): Map<String, Shop.Ingredient> {
+        val out = LinkedHashMap<String, Shop.Ingredient>()
+        val parsed = HashMap<String, List<Shop.Ingredient>>()
+        for (p in plan.values.sortedWith { a, b -> inOrder.compare(a.meal, b.meal) }) {
+            if (p.meal.kind != "cook" || p.meal.cooked || p.meal.date < today || p.recipe == null) continue
+            for (g in parsed.getOrPut(p.recipe.id) { ingredients(p.recipe.ingredients) }) {
+                val had = out[g.id]
+                out[g.id] = Shop.Ingredient(
+                    g.id, had?.title ?: g.title, Quantity.add(listOf(had?.quantity ?: "", Quantity.scale(g.quantity, p.doses))),
+                    had?.aisle?.ifEmpty { null } ?: g.aisle,
+                )
+            }
+        }
+        return out
+    }
+
+    /** The shopping items your recipes use: what's kept at home once bought. */
+    fun items(recipes: Collection<Recipe>): Set<String> =
+        recipes.filter { !it.deleted }.flatMapTo(HashSet()) { r -> ingredients(r.ingredients).map { it.id } }
 
     /**
-     * Everything to write for a change to the plan or to recipes: the change itself, plus the shopping
-     * list brought in line for the meals from today on. Each meal remembers what it has `listed`, so
-     * what you bought or took off the list doesn't come back; only what changed is added or removed.
+     * Everything to write for a change to the plan or to recipes: a cooked meal that's changed, emptied
+     * or unticked gives back what it took, and a deleted recipe leaves its meals still to cook empty.
      */
-    fun withShopping(haveMeals: Map<String, Meal>, haveRecipes: Map<String, Recipe>, haveItems: Map<String, ShopItem>,
-                     today: String, now: Long, mealChanges: List<Meal> = emptyList(), recipeChanges: List<Recipe> = emptyList()): List<Rec> {
-        val changedRecipes = recipeChanges.associateBy { it.id }
-        val recipes = haveRecipes + changedRecipes
-        val meals = HashMap(haveMeals)
-        val outMeals = LinkedHashMap<String, Meal>()
-        fun setMeal(m: Meal) { meals[m.id] = m; outMeals[m.id] = m }
-        mealChanges.forEach(::setMeal)
-        // a deleted recipe leaves its coming meals empty
-        for (m in meals.values.toList())
-            if (!m.deleted && m.kind == "cook" && m.date >= today && changedRecipes[m.recipeId]?.deleted == true) setMeal(m.copy(deleted = true))
+    fun writes(haveMeals: Map<String, Meal>, haveItems: Map<String, ShopItem>, today: String,
+               mealChanges: List<Meal>, recipeChanges: List<Recipe> = emptyList()): List<Rec> {
+        val gone = recipeChanges.filter { it.deleted }.map { it.id }.toSet()
+        val meals = LinkedHashMap(mealChanges.associateBy { it.id })
+        for (m in haveMeals.values)
+            if (m.id !in meals && !m.deleted && m.kind == "cook" && !m.cooked && m.date >= today && m.recipeId in gone) meals[m.id] = m.copy(deleted = true)
 
         val items = LinkedHashMap<String, ShopItem>()
-        fun item(id: String) = items[id] ?: haveItems[id]
-        fun setNeed(it: ShopItem, meal: String, need: ShopNeed?) {
-            val own = Shop.isOwn(it)
-            val needs = if (need != null && need.doses > 0) it.needs + (meal to need) else it.needs - meal
-            items[it.id] = it.copy(needs = needs, own = if (needs.isEmpty()) true else own, onList = it.onList && (needs.isNotEmpty() || own))
-        }
-        /** Doses more (or fewer) of an ingredient for a meal. */
-        fun add(meal: String, g: Ingredient, doses: Int) {
-            val it = item(g.id)
-            if (doses < 0) {
-                val need = it?.needs?.get(meal)
-                if (it != null && need != null && it.onList && !it.inCart) setNeed(it, meal, need.copy(doses = need.doses + doses))
-                return
+        for ((id, m) in meals.toList()) {
+            val before = haveMeals[id]
+            if (before == null || !before.cooked || before.deleted || (m.cooked && !m.deleted)) continue
+            for ((item, amount) in before.used) {
+                val it = (items[item] ?: haveItems[item])?.takeIf { x -> !x.deleted } ?: continue
+                // "some" stays "some"
+                if (it.stock != "") items[item] = it.copy(stock = Quantity.add(listOf(it.stock ?: "", amount)))
             }
-            val known = it?.takeIf { x -> !x.deleted }
-            if (known != null && known.onList) {
-                // in the cart but more is needed: back to "to buy"
-                val back = known.copy(inCart = false, cartedAt = null, aisle = known.aisle.ifEmpty { g.aisle })
-                return setNeed(back, meal, ShopNeed(g.quantity, (known.needs[meal]?.doses ?: 0) + doses))
-            }
-            val base = known ?: ShopItem(id = g.id, title = g.title, createdAt = now)
-            items[g.id] = base.copy(
-                aisle = base.aisle.ifEmpty { g.aisle }, onList = true, inCart = false, cartedAt = null, addedAt = now,
-                needs = mapOf(meal to ShopNeed(g.quantity, doses)), own = false,
-            )
+            meals[id] = m.copy(cooked = false, used = emptyMap())
         }
-        /** Off the list for a meal, unless it's in the cart already. */
-        fun drop(meal: String, id: String? = null) {
-            for (key in if (id != null) listOf(id) else (haveItems.keys + items.keys)) {
-                val it = item(key) ?: continue
-                if (!it.deleted && meal in it.needs && !it.inCart) setNeed(it, meal, null)
-            }
-        }
-        val parsed = HashMap<Recipe, List<Ingredient>>()
-        fun ingredientsOf(r: Recipe?) = if (r == null) emptyList() else parsed.getOrPut(r) { ingredients(r.ingredients) }
+        return recipeChanges + meals.values + items.values
+    }
 
-        val plan = plan(meals.values, recipes)
-        for (m in meals.values.filter { it.date >= today }.sortedWith(inOrder)) {
-            val p = plan[m.id]
-            val want = p?.recipe?.takeIf { m.kind == "cook" }?.let { Listed(it.id, p.doses) }
-            var had = m.listed
-            if (had != null && had.recipeId != want?.recipeId) {
-                drop(m.id)
-                had = null
-            }
-            val wanted = ingredientsOf(p?.recipe)
-            if (had != null && had.recipeId in changedRecipes) {
-                val before = ingredientsOf(haveRecipes[had.recipeId])
-                for (b in before) if (wanted.none { it.id == b.id }) drop(m.id, b.id)
-                for (n in wanted) {
-                    val b = before.find { it.id == n.id }
-                    val it = item(n.id)
-                    val need = it?.needs?.get(m.id)
-                    if (b == null) add(m.id, n, had.doses)
-                    else if (b.quantity != n.quantity && it != null && need != null && !it.inCart) setNeed(it, m.id, need.copy(quantity = n.quantity))
-                }
-            }
-            if (want != null) {
-                val more = want.doses - (had?.doses ?: 0)
-                if (more != 0) for (g in wanted) add(m.id, g, more)
-            }
-            if (m.listed != want) outMeals[m.id] = m.copy(listed = want)
+    /** Ticks a meal as cooked (its ingredients, all doses, come out of what's at home) or unticks it. */
+    fun tick(haveMeals: Map<String, Meal>, recipes: Map<String, Recipe>, haveItems: Map<String, ShopItem>, today: String, id: String): List<Rec> {
+        val p = plan(haveMeals.values, recipes)[id]?.takeIf { it.meal.kind == "cook" } ?: return emptyList()
+        if (p.meal.cooked) return writes(haveMeals, haveItems, today, listOf(p.meal.copy(cooked = false, used = emptyMap())))
+        val used = LinkedHashMap<String, String>()
+        val items = ArrayList<ShopItem>()
+        for (g in p.recipe?.let { ingredients(it.ingredients) } ?: emptyList()) {
+            val it = haveItems[g.id]?.takeIf { x -> !x.deleted } ?: continue
+            val t = Quantity.take(it.stock, Quantity.scale(g.quantity, p.doses))
+            if (t.used.isEmpty()) continue
+            used[g.id] = t.used
+            items += it.copy(stock = t.left)
         }
-        return recipeChanges + outMeals.values + items.values
+        return listOf(p.meal.copy(cooked = true, used = used)) + items
     }
 }

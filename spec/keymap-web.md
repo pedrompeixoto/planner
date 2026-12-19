@@ -15,15 +15,15 @@ through a lookup table: no async work between a key and the visible result.
 - A new item left with an empty title is discarded.
 - Normal-mode keys accept a count where it makes sense: `5j`, `7x`.
   A digit starts a count only if no key is bound to it (and it isn't `0`); once a count has
-  started, every digit extends it. `1`–`7` switch screens, so counts start with `8` or `9`:
-  `8j`, `82j`, `90x`. For fewer, press the key again (`jjj`).
+  started, every digit extends it. `1`–`8` switch screens, so counts start with `9`:
+  `9j`, `90x`. For fewer, press the key again (`jjj`).
 - Multi-key sequences (`gg`, `dd`, `cc`, `za`) time out after 1 s.
 
 ## Global (normal mode)
 
 | Key | Action |
 |---|---|
-| `1` … `7` | Today / Todo / Agenda / Habits / Shop / Meals / Recipes |
+| `1` … `8` | Today / Todo / Agenda / Habits / Shop / Meals / Recipes / At home |
 | `j` `k` | Cursor down / up |
 | `gg` `G` | First / last item |
 | `Ctrl-d` `Ctrl-u` | Half page down / up |
@@ -122,7 +122,8 @@ The list goes aisle by aisle, then "In the cart". The cursor runs over the items
 | `x` `Space` | Into the cart / back on the list (the cursor stays in place, on the next item) |
 | `o` `O` | Add: `2 milk`, `500g flour`, `batteries #hardware`. Enter adds and stays open for the next; `Tab` takes the first suggestion; `Esc` closes |
 | `i` `a` `cc` | Rename |
-| `q` | Quantity (on top of what the planned meals need) |
+| `q` | Quantity (on top of what the planned meals need; in the cart: how much you're buying) |
+| `p` | Pack size, e.g. `1 kg`: the list shows whole packs |
 | `#` | Aisle |
 | `Enter` | Note |
 | `dd` | Remove from the list (kept for suggestions; `u` undoes) |
@@ -138,15 +139,25 @@ A row per day, a column per meal, from today to the end of the week after next.
 | `H` `L` `t` | A week earlier / later, back to today |
 | `Enter` | Open the meal: ingredients and steps, or pick something else |
 | `r` | Another random recipe |
+| `x` | Cooked: takes its ingredients out of what's at home; again puts them back |
 | `e` | Leftovers: eat the last cooked meal again (one more dose of it) |
 | `-` | Not cooking, with an optional note |
 | `dd` | Empty the meal |
 | `gn` | Generate: fill the empty meals of two weeks (asks from when) |
-| `gr` | Regenerate: new random meals; keeps the ones you chose and your marks |
+| `gr` | Regenerate: new random meals; keeps the ones you chose or cooked and your marks |
 
 ## Recipes (`7`)
 
 `o` adds (name, then its panel opens), `Enter` opens, `cc` renames, `dd` deletes.
+
+## At home (`8`)
+
+| Key | Action |
+|---|---|
+| `o` | Add what you have: `1 kg rice`, or just `salt` |
+| `q` / `Enter` | Amount left |
+| `p` `#` | Pack size, aisle |
+| `dd` | Gone (finished or bad); back on the shopping list if coming meals need it |
 
 ## Commands
 
@@ -164,6 +175,7 @@ A row per day, a column per meal, from today to the end of the week after next.
 | `:archive` | Show older completed tasks (done before today) |
 | `:archived` | Show / hide archived habits |
 | `:buy 2 milk` | Add to the shopping list from any screen |
+| `:have 1 kg rice` | Add to what's at home |
 | `:plan 2026-12-28` / `:replan …` | Generate / regenerate two weeks from that date (none = next Monday) |
 | `:forget` | Shop: forget the selected item for good (no more suggestions) |
 | `:uncheck` | Shop: take everything back out of the cart |

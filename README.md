@@ -1,7 +1,7 @@
 # Personal Planner
 
 A fast, local-first planner: long todo list with goals, an hourly agenda with day
-tasks, recurring habit goals ("gym 3×/week") a shopping list that remembers what you buy, and a random meal plan from your recipes that fills it. Dark mode only (Graphite + Amber). Zero running cost.
+tasks, recurring habit goals ("gym 3×/week") a shopping list that remembers what you buy, and a random meal plan from your recipes that fills it with what you don't have at home. Dark mode only (Graphite + Amber). Zero running cost.
 
 | Part | Stack | Folder |
 |---|---|---|

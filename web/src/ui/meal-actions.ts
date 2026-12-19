@@ -1,5 +1,6 @@
 // Meal plan and recipe writes, shared by the Meals and Recipes screens, their panels and `:plan`.
-// Every change goes through `withShopping`, so the shopping list follows in the same undo step.
+// Changes go through `mealWrites` (a changed meal gives back what it took from home). The shopping list
+// is worked out from the plan and what's at home, so it needs no writes of its own.
 
 import {
   addDays,
@@ -9,16 +10,22 @@ import {
   generateMeals,
   isLocalDate,
   mealId,
+  mealNeeds,
+  mealWrites,
   newMeal,
   PLAN_DAYS,
   planMeals,
+  recipeItems,
   rerollMeal,
+  shopView,
   startOfWeek,
+  tickCooked,
   uuidv7,
-  withShopping,
   type LocalDate,
+  type MealContext,
   type MealDraft,
   type MealSlot,
+  type Needs,
   type PlannedMeal,
   type RecipeDraft,
 } from '@planner/shared'
@@ -33,14 +40,16 @@ import { flash } from './state'
 /** The plan as shown: titles, doses, what leftovers refer to. Tracked. */
 export const mealPlan = (): Map<string, PlannedMeal> => planMeals(store.live('meal'), store.map('recipe'))
 
-const drafts = (meals: MealDraft[], recipes: RecipeDraft[] = []): Draft[] =>
-  untrack(() =>
-    withShopping(
-      { meals: store.map('meal'), recipes: store.map('recipe'), items: store.map('shopItem'), today: today(), now: Date.now() },
-      meals,
-      recipes,
-    ),
-  )
+/** What the meals still to cook need. Tracked. */
+export const needs = (): Needs => mealNeeds(mealPlan(), today())
+/** The shopping list. Tracked. */
+export const shopList = () => shopView(store.map('shopItem').values(), needs())
+/** Items your recipes use: kept at home once bought. */
+export const ingredientIds = () => untrack(() => recipeItems(store.live('recipe')))
+
+const context = (): MealContext =>
+  untrack(() => ({ meals: store.map('meal'), recipes: store.map('recipe'), items: store.map('shopItem'), today: today() }))
+const drafts = (meals: MealDraft[], recipes: RecipeDraft[] = []): Draft[] => mealWrites(context(), meals, recipes)
 
 export const commitMeals = (meals: MealDraft[], label: string) => store.commit(drafts(meals), label)
 export const commitRecipes = (recipes: RecipeDraft[], label: string) => store.commit(drafts([], recipes), label)
@@ -49,10 +58,14 @@ export const nextMonday = () => addDays(startOfWeek(today()), 7)
 
 // ---- one meal ------------------------------------------------------------------------
 
-/** Writes one meal; what it has already put on the list is remembered, so only the difference changes. */
-export function setMeal(date: LocalDate, slot: MealSlot, p: Partial<MealDraft>, label: string) {
-  const had = store.peek('meal', mealId(date, slot))
-  commitMeals([newMeal(date, slot, { listed: had?.listed ?? null, ...p })], label)
+export const setMeal = (date: LocalDate, slot: MealSlot, p: Partial<MealDraft>, label: string) =>
+  commitMeals([newMeal(date, slot, p)], label)
+
+/** Cooked: its ingredients come out of what's at home. Again: they go back. */
+export function toggleCooked(date: LocalDate, slot: MealSlot) {
+  const m = store.peek('meal', mealId(date, slot))
+  if (!m || m.deleted || m.kind !== 'cook') return flash('Only a meal you cook can be ticked', true)
+  store.commit(tickCooked(context(), m.id), m.cooked ? 'not cooked' : 'cooked')
 }
 export const cookMeal = (date: LocalDate, slot: MealSlot, r: RecipeDraft) =>
   setMeal(date, slot, { recipeId: r.id, title: r.title, chosen: true }, 'meal')

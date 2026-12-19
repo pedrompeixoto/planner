@@ -1,10 +1,10 @@
-// The meal plan: breakfast, lunch and dinner per day, filled at random from your recipes, and what it
-// puts on the shopping list. Pure, shared by web and Android (android/.../core/Meals.kt, same cases).
+// The meal plan: breakfast, lunch and dinner per day, filled at random from your recipes, what it still
+// needs (for the shopping list), and taking a cooked meal's ingredients out of what's at home. Pure, shared by web and Android (android/.../core/Meals.kt, same cases).
 // See spec/data-model.md "Recipe" and "Meal".
 
 import { addDays, startOfWeek, weekday } from './dates'
-import { addQuantities } from './quantity'
-import { hasNeeds, isOwn, parseShopInput, shopItemId, type ShopDraft } from './shop'
+import { addQuantities, scaleQuantity, takeQuantity } from './quantity'
+import { parseShopInput, shopItemId, type Ingredient, type Needs, type ShopDraft } from './shop'
 import type { LocalDate, Meal, MealSlot, Recipe, ShopItem } from './types'
 
 export const MEAL_SLOTS: MealSlot[] = ['breakfast', 'lunch', 'dinner']
@@ -23,14 +23,6 @@ const inOrder = (a: MealDraft, b: MealDraft) =>
   a.date < b.date ? -1 : a.date > b.date ? 1 : slotIndex(a.slot) - slotIndex(b.slot)
 
 // ---- ingredients -----------------------------------------------------------------
-
-export interface Ingredient {
-  /** the shopping item it goes on */
-  id: string
-  title: string
-  quantity: string
-  aisle: string
-}
 
 /** The recipe's lines: "- 1/2 onion" → Onion, 0.5. The same thing on two lines is added up. */
 export function parseIngredients(text: string): Ingredient[] {
@@ -149,7 +141,8 @@ export function newMeal(date: LocalDate, slot: MealSlot, p: Partial<MealDraft> =
     title: '',
     note: '',
     chosen: false,
-    listed: null,
+    cooked: false,
+    used: {},
     ...p,
   }
 }
@@ -188,7 +181,7 @@ export interface GenerateOptions {
   today: LocalDate
   seed: string
   days?: number
-  /** also replace the random picks (not the ones you chose, nor your marks) */
+  /** also replace the random picks (not the ones you chose or cooked, nor your marks) */
   replace?: boolean
 }
 
@@ -203,7 +196,7 @@ export function generateMeals(meals: ReadonlyMap<string, MealDraft>, recipes: It
   const end = addDays(o.from, days)
   const inStretch = (d: LocalDate) => d >= o.from && d < end
   const all = liveRecipes(recipes)
-  const replaced = (m: MealDraft) => !!o.replace && m.kind === 'cook' && !m.chosen && m.date >= o.today && inStretch(m.date)
+  const replaced = (m: MealDraft) => !!o.replace && m.kind === 'cook' && !m.chosen && !m.cooked && m.date >= o.today && inStretch(m.date)
 
   const kept = new Map<string, LocalDate[]>()
   const use = (uses: Map<string, LocalDate[]>, id: string, d: LocalDate) => uses.set(id, [...(uses.get(id) ?? []), d])
@@ -240,7 +233,7 @@ export function generateMeals(meals: ReadonlyMap<string, MealDraft>, recipes: It
   for (const { date, slot } of open) {
     const had = meals.get(mealId(date, slot))
     const r = best.get(mealId(date, slot))
-    if (r) out.push(newMeal(date, slot, { recipeId: r.id, title: r.title, listed: had?.listed ?? null }))
+    if (r) out.push(newMeal(date, slot, { recipeId: r.id, title: r.title }))
     else if (had && !had.deleted) out.push({ ...had, deleted: true })
   }
   return out
@@ -266,7 +259,7 @@ export function rerollMeal(
   const rnd = seededRandom(seed)
   // asked for by hand: rather a recipe that's been used a lot than nothing
   const r = pick(pool, uses, date, (d) => d >= from && d <= to, rnd) ?? pool[Math.floor(rnd() * pool.length)]
-  return r ? newMeal(date, slot, { recipeId: r.id, title: r.title, listed: had?.listed ?? null }) : null
+  return r ? newMeal(date, slot, { recipeId: r.id, title: r.title }) : null
 }
 
 // ---- the weekly run ----------------------------------------------------------------
@@ -282,114 +275,83 @@ export function autoPlanFrom(today: LocalDate, day: number, last: LocalDate | nu
   return last < run ? addDays(startOfWeek(run), 7) : null
 }
 
-// ---- the shopping list -----------------------------------------------------------
+// ---- what the plan needs, and cooking ------------------------------------------------
+
+/** Everything the meals still to cook from today on need, added up. */
+export function mealNeeds(plan: ReadonlyMap<string, PlannedMeal>, today: LocalDate): Needs {
+  const out = new Map<string, Ingredient>()
+  const parsed = new Map<RecipeDraft, Ingredient[]>()
+  for (const p of [...plan.values()].sort((a, b) => inOrder(a.meal, b.meal))) {
+    if (p.meal.kind !== 'cook' || p.meal.cooked || p.meal.date < today || !p.recipe) continue
+    let lines = parsed.get(p.recipe)
+    if (!lines) parsed.set(p.recipe, (lines = parseIngredients(p.recipe.ingredients)))
+    for (const g of lines) {
+      const had = out.get(g.id)
+      out.set(g.id, {
+        id: g.id,
+        title: had?.title ?? g.title,
+        quantity: addQuantities([had?.quantity ?? '', scaleQuantity(g.quantity, p.doses)]),
+        aisle: had?.aisle || g.aisle,
+      })
+    }
+  }
+  return out
+}
+
+/** The shopping items your recipes use: what's kept at home once bought. */
+export function recipeItems(recipes: Iterable<RecipeDraft>): Set<string> {
+  const out = new Set<string>()
+  for (const r of recipes) if (!r.deleted) for (const g of parseIngredients(r.ingredients)) out.add(g.id)
+  return out
+}
 
 export interface MealContext {
   meals: ReadonlyMap<string, Meal>
   recipes: ReadonlyMap<string, Recipe>
   items: ReadonlyMap<string, ShopItem>
   today: LocalDate
-  now: number
 }
 
 /**
- * Everything to write for a change to the plan or to recipes: the change itself, plus the shopping list
- * brought in line for the meals from today on. Each meal remembers what it has `listed`, so what you
- * bought or took off the list doesn't come back; only what changed is added or removed.
+ * Everything to write for a change to the plan or to recipes: a cooked meal that's changed, emptied or
+ * unticked gives back what it took, and a deleted recipe leaves its meals still to cook empty.
  */
-export function withShopping(c: MealContext, mealChanges: MealDraft[], recipeChanges: RecipeDraft[] = []): (MealDraft | RecipeDraft | ShopDraft)[] {
-  const changedRecipes = new Map(recipeChanges.map((r) => [r.id, r]))
-  const recipes = new Map<string, RecipeDraft>([...c.recipes, ...changedRecipes])
-  const meals = new Map<string, MealDraft>(c.meals)
-  const outMeals = new Map<string, MealDraft>()
-  const setMeal = (m: MealDraft) => {
-    meals.set(m.id, m)
-    outMeals.set(m.id, m)
-  }
-  mealChanges.forEach(setMeal)
-  // a deleted recipe leaves its coming meals empty
-  for (const m of [...meals.values()])
-    if (!m.deleted && m.kind === 'cook' && m.date >= c.today && m.recipeId && changedRecipes.get(m.recipeId)?.deleted)
-      setMeal({ ...m, deleted: true })
+export function mealWrites(c: MealContext, mealChanges: MealDraft[], recipeChanges: RecipeDraft[] = []): (MealDraft | RecipeDraft | ShopDraft)[] {
+  const gone = new Set(recipeChanges.filter((r) => r.deleted).map((r) => r.id))
+  const meals = new Map(mealChanges.map((m) => [m.id, m]))
+  for (const m of c.meals.values())
+    if (!meals.has(m.id) && !m.deleted && m.kind === 'cook' && !m.cooked && m.date >= c.today && m.recipeId && gone.has(m.recipeId))
+      meals.set(m.id, { ...m, deleted: true })
 
   const items = new Map<string, ShopDraft>()
-  const item = (id: string) => (items.get(id) ?? c.items.get(id)) as ShopItem | undefined
+  for (const [id, m] of meals) {
+    const before = c.meals.get(id)
+    if (!before?.cooked || before.deleted || (m.cooked && !m.deleted)) continue
+    for (const [item, amount] of Object.entries(before.used)) {
+      const it = items.get(item) ?? c.items.get(item)
+      if (!it || it.deleted) continue
+      // "some" stays "some"
+      if (it.stock !== '') items.set(item, { ...it, stock: addQuantities([it.stock ?? '', amount]) })
+    }
+    meals.set(id, { ...m, cooked: false, used: {} })
+  }
+  return [...recipeChanges, ...meals.values(), ...items.values()]
+}
 
-  const setNeed = (it: ShopItem, meal: string, need: { quantity: string; doses: number } | null) => {
-    const own = isOwn(it)
-    const needs = { ...it.needs }
-    if (need && need.doses > 0) needs[meal] = need
-    else delete needs[meal]
-    const left = Object.keys(needs).length > 0
-    items.set(it.id, { ...it, needs, own: left ? own : true, onList: it.onList && (left || own) })
+/** Ticks a meal as cooked (its ingredients, all doses, come out of what's at home) or unticks it. */
+export function tickCooked(c: MealContext, id: string): (MealDraft | RecipeDraft | ShopDraft)[] {
+  const p = planMeals(c.meals.values(), c.recipes).get(id)
+  if (!p || p.meal.kind !== 'cook') return []
+  if (p.meal.cooked) return mealWrites(c, [{ ...p.meal, cooked: false, used: {} }])
+  const used: Record<string, string> = {}
+  const items: ShopDraft[] = []
+  for (const g of p.recipe ? parseIngredients(p.recipe.ingredients) : []) {
+    const it = c.items.get(g.id)
+    if (!it || it.deleted) continue
+    const t = takeQuantity(it.stock ?? null, scaleQuantity(g.quantity, p.doses))
+    if (!t.used) continue
+    used[g.id] = t.used
+    items.push({ ...it, stock: t.left })
   }
-  /** Doses more (or fewer) of an ingredient for a meal. */
-  const add = (meal: string, g: Ingredient, doses: number) => {
-    const it = item(g.id)
-    if (doses < 0) {
-      const need = it?.needs?.[meal]
-      if (it && need && it.onList && !it.inCart) setNeed(it, meal, { ...need, doses: need.doses + doses })
-      return
-    }
-    const known = it && !it.deleted ? it : undefined
-    if (known?.onList) {
-      const need = known.needs?.[meal]
-      // in the cart but more is needed: back to "to buy"
-      const back = { ...known, inCart: false, cartedAt: null, aisle: known.aisle || g.aisle }
-      return setNeed(back, meal, { quantity: g.quantity, doses: (need?.doses ?? 0) + doses })
-    }
-    items.set(g.id, {
-      ...(known ?? { type: 'shopItem', id: g.id, deleted: false, title: g.title, quantity: '', note: '', timesBought: 0, createdAt: c.now }),
-      aisle: known?.aisle || g.aisle,
-      onList: true,
-      inCart: false,
-      cartedAt: null,
-      addedAt: c.now,
-      needs: { [meal]: { quantity: g.quantity, doses } },
-      own: false,
-    } as ShopDraft)
-  }
-  /** Off the list for a meal, unless it's in the cart already. */
-  const drop = (meal: string, id?: string) => {
-    for (const key of id ? [id] : new Set([...c.items.keys(), ...items.keys()])) {
-      const it = item(key)
-      if (it && !it.deleted && hasNeeds(it) && it.needs![meal] && !it.inCart) setNeed(it, meal, null)
-    }
-  }
-  const parsed = new Map<RecipeDraft, Ingredient[]>()
-  const ingredients = (r: RecipeDraft | undefined) => {
-    if (!r) return []
-    let x = parsed.get(r)
-    if (!x) parsed.set(r, (x = parseIngredients(r.ingredients)))
-    return x
-  }
-
-  const plan = planMeals(meals.values(), recipes)
-  for (const m of [...meals.values()].filter((x) => x.date >= c.today).sort(inOrder)) {
-    const p = plan.get(m.id)
-    const want = p && m.kind === 'cook' && p.recipe ? { recipeId: p.recipe.id, doses: p.doses } : null
-    let had = m.listed
-    if (had && had.recipeId !== want?.recipeId) {
-      drop(m.id)
-      had = null
-    }
-    const now = ingredients(p?.recipe)
-    if (had && changedRecipes.has(had.recipeId)) {
-      const before = ingredients(c.recipes.get(had.recipeId))
-      for (const b of before) if (!now.some((n) => n.id === b.id)) drop(m.id, b.id)
-      for (const n of now) {
-        const b = before.find((x) => x.id === n.id)
-        const it = item(n.id)
-        const need = it?.needs?.[m.id]
-        if (!b) add(m.id, n, had.doses)
-        else if (b.quantity !== n.quantity && it && need && !it.inCart) setNeed(it, m.id, { ...need, quantity: n.quantity })
-      }
-    }
-    if (want) {
-      const more = want.doses - (had?.doses ?? 0)
-      if (more) for (const g of now) add(m.id, g, more)
-    }
-    if (m.listed?.recipeId !== want?.recipeId || m.listed?.doses !== want?.doses) outMeals.set(m.id, { ...m, listed: want })
-  }
-  return [...recipeChanges, ...outMeals.values(), ...items.values()]
+  return [{ ...p.meal, cooked: true, used }, ...items]
 }

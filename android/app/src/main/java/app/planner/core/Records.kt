@@ -192,19 +192,17 @@ data class ShopItem(
     val timesBought: Int = 0,
     val addedAt: Long = 0,
     val createdAt: Long = 0,
-    /** what the meal plan wants of it and isn't bought yet, by meal id */
-    val needs: Map<String, ShopNeed> = emptyMap(),
-    /** you put it on the list yourself, so `quantity` counts too; false = there only for `needs` */
-    val own: Boolean = true,
+    /** at home: "1 kg", "" = some, no amount; null = none */
+    val stock: String? = null,
+    /** how it's sold: "1 kg", "6"; what the meals need is rounded up to it */
+    val pack: String = "",
+    /** how much went in the cart */
+    val buying: String? = null,
     override val type: String = RecordType.SHOP_ITEM,
 ) : Rec {
     override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
     override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
 }
-
-/** `quantity` is for one dose. */
-@Serializable
-data class ShopNeed(val quantity: String = "", val doses: Int = 1)
 
 @Serializable
 data class Recipe(
@@ -225,8 +223,6 @@ data class Recipe(
     override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
 }
 
-@Serializable
-data class Listed(val recipeId: String, val doses: Int)
 
 /** One meal of the plan (`meal:2026-12-21:dinner`); none, or a tombstone, = still empty. See Meals.kt. */
 @Serializable
@@ -243,8 +239,10 @@ data class Meal(
     val note: String = "",
     /** you picked the recipe yourself: Regenerate keeps it */
     val chosen: Boolean = false,
-    /** what this meal has put on the shopping list so far */
-    val listed: Listed? = null,
+    /** ticked as cooked: its ingredients are out of what's at home, and it needs nothing more */
+    val cooked: Boolean = false,
+    /** what it took, by shopping item, to give back when it's unticked */
+    val used: Map<String, String> = emptyMap(),
     override val type: String = RecordType.MEAL,
 ) : Rec {
     override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)

@@ -244,8 +244,9 @@ interface ShopItem extends Envelope {
   timesBought: number   // +1 each time it leaves the list from the cart
   addedAt: number       // last time it was put on the list
   createdAt: number
-  needs?: { [mealId: string]: { quantity: string; doses: number } }  // wanted by planned meals, not bought yet
-  own?: boolean         // you added it yourself, so `quantity` counts too (absent = true)
+  stock?: string | null   // at home: "1 kg"; "" = some, no amount; null or absent = none
+  pack?: string           // how it's sold: "1 kg", "6"
+  buying?: string | null  // how much went in the cart
 }
 ```
 
@@ -260,9 +261,13 @@ interface ShopItem extends Envelope {
   `onList = false` only. "Forget" tombstones the record (no more suggestions).
 - **Suggestions:** known items not on the list whose name starts with what's typed, then whose
   words do; most bought first.
-- **Amount shown** = `quantity` (only if `own`) + every need's `quantity × doses`. Same units add up
-  (g/kg, ml/l: `shared/src/quantity.ts`), others stay apart: `2 + 500 g`. Buying or removing the
-  item empties `needs`.
+- **The list is worked out, not stored:** what you added (`onList`, `quantity`) plus what the planned
+  meals need that isn't in `stock`, rounded up to whole `pack`s (pieces without a unit to whole ones).
+  An ingredient nobody has touched yet has no record. Same units add up and subtract (g/kg, ml/l:
+  `shared/src/quantity.ts`); others stay apart: `2 + 500 g`. Stock without an amount covers any need,
+  and any stock covers spoons of it; otherwise what can't be compared stays on the list.
+- **Buying** (clearing the cart) adds `buying` to `stock` if a recipe uses the item or it's kept at home
+  already; other things (batteries) are only counted as bought.
 - **Renaming** changes the id: the item is written under the new id and the old record is
   tombstoned; renaming onto a known item merges the two (counts added, list state kept).
 - Code: `shared/src/shop.ts`, ported to `android/.../core/Shop.kt` (same test cases).
@@ -295,7 +300,8 @@ interface Meal extends Envelope {
   title: string         // the recipe's name when it was picked
   note: string          // kind out: "Pizza"
   chosen: boolean       // you picked the recipe: Regenerate keeps it
-  listed: { recipeId: string; doses: number } | null   // what it has put on the shopping list so far
+  cooked: boolean       // ticked: its ingredients are out of stock, and it needs nothing more
+  used: { [shopItemId: string]: string }   // what it took, given back when it's unticked or changed
 }
 ```
 
@@ -303,13 +309,13 @@ interface Meal extends Envelope {
   breakfast), skipping meals out. That meal gets one more dose. Computed, not stored.
 - **Generate** fills the empty meals of two weeks from a date, never before today. A recipe comes up
   at most 3 times in them and never twice on a day, less likely the more it's used; with too few
-  recipes the rest stays empty. **Regenerate** also replaces random picks, not `chosen` ones or marks.
+  recipes the rest stays empty. **Regenerate** also replaces random picks, not `chosen` or `cooked` ones or marks.
 - **Weekly run:** on `mealPlanDay` the two weeks from next Monday are filled, once per week
   (`mealPlanLast`). It runs after a sync (or at start / day change without sync), seeded with that
   Monday, so two devices pick the same meals. It starts after the first plan made by hand.
-- **Shopping:** every write goes through `withShopping`, which compares each meal from today on with
-  what it has `listed` and changes the items' `needs` by the difference. Items in the cart aren't
-  taken off; what was bought or removed doesn't come back.
+- **Shopping:** cooked meals from today on that aren't ticked count as needs, all doses included.
+- **Cooked** takes the ingredients, all doses, out of `stock`, never below zero, and stores what it took in
+  `used`. A meal ticked before it got leftovers takes nothing more: untick and tick it again for that.
 - Code: `shared/src/meals.ts`, ported to `android/.../core/Meals.kt` (same test cases, same picks).
 
 ## Setting — synced preferences

@@ -38,12 +38,43 @@ class MealsTest {
         assertEquals("", Quantity.scale("", 2))
     }
 
+    @Test fun takingFromHome() {
+        fun check(have: String?, want: String, left: String?, used: String, missing: String?) =
+            assertEquals("$have minus $want", Quantity.Taken(left, used, missing), Quantity.take(have, want))
+        check(null, "200 g", null, "", "200 g")
+        check(null, "", null, "", "")
+        check("1 kg", "200 g", "800 g", "200 g", null)
+        check("2 kg", "255 g", "1.745 kg", "255 g", null)
+        check("200 g", "300 g", null, "200 g", "100 g")
+        check("1 kg", "1000 g", null, "1 kg", null)
+        check("", "300 g", "", "", null)
+        check("half a bag", "300 g", "half a bag", "", null)
+        check("1 kg", "", "1 kg", "", null)
+        check("2 + 500 g", "3", "500 g", "2", "1")
+        check("200 g", "2", "200 g", "", "2")
+        check("1 l", "2 tbsp", "970 ml", "30 ml", null)
+        check("1 kg", "1 tsp", "1 kg", "", null)
+        check("2 tbsp", "3 tsp", "15 ml", "15 ml", null)
+    }
+
+    @Test fun packs() {
+        for ((missing, pack, buy) in listOf(
+            Triple("300 g", "1 kg", "1 kg"), Triple("1.2 kg", "1 kg", "2 kg"), Triple("1 kg", "1 kg", "1 kg"), Triple("7", "6", "12"),
+            Triple("0.5", "", "1"), Triple("300 g", "", "300 g"), Triple("", "1 kg", "1 kg"), Triple("2 tbsp", "750 ml", "750 ml"),
+            Triple("2 + 300 g", "500 g", "2 + 500 g"), Triple("300 g", "2", "300 g"),
+        )) assertEquals("$missing in $pack", buy, Quantity.roundToPack(missing, pack))
+        assertEquals("1.2 kg", Quantity.restock("200 g", "1 kg"))
+        assertEquals("1 kg", Quantity.restock(null, "1 kg"))
+        assertEquals("", Quantity.restock("200 g", ""))
+        assertEquals("", Quantity.restock(null, "2 tbsp"))
+    }
+
     @Test fun ingredients() = assertEquals(
         listOf(
-            Meals.Ingredient("shop:flour", "Flour", "750 g", "Baking"),
-            Meals.Ingredient("shop:onion", "Onion", "0.5", ""),
-            Meals.Ingredient("shop:oil", "Oil", "2 tbsp", ""),
-            Meals.Ingredient("shop:salt", "Salt", "", ""),
+            Shop.Ingredient("shop:flour", "Flour", "750 g", "Baking"),
+            Shop.Ingredient("shop:onion", "Onion", "0.5", ""),
+            Shop.Ingredient("shop:oil", "Oil", "2 tbsp", ""),
+            Shop.Ingredient("shop:salt", "Salt", "", ""),
         ),
         Meals.ingredients("- 500g flour #baking\n\n• 1/2 onion\n2 tbsp oil\nsalt\n250 g Flour"),
     )
@@ -118,99 +149,149 @@ class MealsTest {
         assertNull(Meals.autoFrom("2026-12-25", 5, null))
     }
 
-    // ---- shopping list ------------------------------------------------------------------
+    // ---- the shopping list and what's at home ----------------------------------------------
 
-    private val lasagne = recipe("lasagne", "dinner", ingredients = "250 g pasta #dry\n200 g mince\nsalt")
-    private val bolognese = recipe("bolognese", "dinner", ingredients = "100 g pasta\n300 g mince\n1 onion")
+    private val curry = recipe("curry", "dinner", ingredients = "200 g rice #dry\n1 onion\nsalt")
+    private val risotto = recipe("risotto", "dinner", ingredients = "300 g rice\n0.5 onion\n2 tbsp oil")
 
-    /** A little store: applies what withShopping returns. */
+    /** A little store: applies what the meal functions return. */
     private inner class World {
         val meals = HashMap<String, Meal>()
-        val recipes = HashMap(listOf(lasagne, bolognese).associateBy { it.id })
+        val recipes = HashMap(listOf(curry, risotto).associateBy { it.id })
         val items = HashMap<String, ShopItem>()
         fun write(vararg rs: Rec) = rs.forEach { r ->
             when (r) { is Meal -> meals[r.id] = r; is Recipe -> recipes[r.id] = r; is ShopItem -> items[r.id] = r; else -> error("?") }
         }
-        fun change(ms: List<Meal> = emptyList(), rs: List<Recipe> = emptyList()) = Meals.withShopping(meals, recipes, items, today, 50, ms, rs)
-        fun plan(vararg ms: Meal) = write(*change(ms.toList()).toTypedArray())
-        fun recipe(r: Recipe) = write(*change(rs = listOf(r)).toTypedArray())
+        fun write(rs: List<Rec>) = write(*rs.toTypedArray())
+        fun plan(vararg ms: Meal) = write(Meals.writes(meals, items, today, ms.toList()))
+        fun recipe(r: Recipe) = write(Meals.writes(meals, items, today, emptyList(), listOf(r)))
+        fun tick(date: String, slot: String) = write(Meals.tick(meals, recipes, items, today, Meals.id(date, slot)))
         fun item(name: String) = items[Shop.id(name)]!!
+        fun needs() = Meals.needs(Meals.plan(meals.values, recipes), today)
+        fun row(name: String) = Shop.row(items[Shop.id(name)], needs()[Shop.id(name)])!!
+        fun view() = Shop.view(items.values, needs())
+        fun home(text: String) = write(Shop.addToHome(text, items[Shop.id(Shop.parse(text).title)], 1)!!)
+        fun clear() = write(Shop.clearCart(items.values, Meals.items(recipes.values)))
+        fun buy(vararg names: String) { for (n in names) row(n).let { write(Shop.toggleCart(it.item, 9, it.amount)) }; clear() }
+        fun list() = view().aisles.flatMap { it.items }.map { "${it.title} ${it.amount}".trim() }.sorted()
+        fun atHome() = Shop.home(items.values).flatMap { it.items }.map { "${it.title} ${it.stock}".trim() }.sorted()
         fun dinner() = meals[Meals.id(mon, "dinner")]!!
-        fun list() = items.values.filter { it.onList && !it.deleted }.map { "${it.title} ${Shop.quantity(it)}".trim() }.sorted()
     }
 
-    @Test fun addsUpWhatTheMealsNeed() = with(World()) {
-        write(Shop.add("2 onion", null, 1).draft!!)
-        plan(cook(mon, "dinner", "lasagne"), cook(tue, "dinner", "bolognese"))
-        assertEquals(listOf("Mince 500 g", "Onion 3", "Pasta 350 g", "Salt"), list())
-        assertEquals("Dry", item("pasta").aisle)
-        assertEquals(Listed("lasagne", 1), dinner().listed)
+    @Test fun needsAddUp() = with(World()) {
+        plan(cook(mon, "dinner", "curry"), cook(tue, "dinner", "risotto"))
+        assertEquals(listOf("Oil 2 tbsp", "Onion 2", "Rice 500 g", "Salt"), list())
+        assertEquals(listOf("Dry", ""), view().aisles.map { it.name })
+        write(Shop.add("2 onion", null, 1).draft!!, Shop.add("batteries", null, 1).draft!!)
+        assertTrue("Onion 4" in list() && "Batteries" in list())
     }
 
-    @Test fun boughtOrRemovedStaysOff() = with(World()) {
-        plan(cook(mon, "dinner", "lasagne"))
-        assertEquals(emptyList<Rec>(), change())
-        write(Shop.checkOut(item("mince")), Shop.remove(item("salt")))
-        plan(mark(tue, "lunch", "out"))
-        assertEquals(listOf("Pasta 250 g"), list())
-    }
-
-    @Test fun leftoversAddADose() = with(World()) {
-        plan(cook(mon, "dinner", "lasagne"))
-        write(Shop.checkOut(item("mince")))
-        plan(mark(tue, "lunch", "leftovers"))
-        assertEquals(listOf("Mince 200 g", "Pasta 500 g", "Salt"), list())
-        plan(meals[Meals.id(tue, "lunch")]!!.copy(deleted = true))
-        assertEquals(listOf("Pasta 250 g", "Salt"), list())
-    }
-
-    @Test fun swappingAMeal() = with(World()) {
-        plan(cook(mon, "dinner", "lasagne"))
-        write(Shop.toggleCart(item("salt"), 9))
-        plan(cook(mon, "dinner", "bolognese").copy(listed = dinner().listed))
-        assertEquals(listOf("Mince 300 g", "Onion 1", "Pasta 100 g", "Salt"), list())
-        plan(dinner().copy(kind = "out", recipeId = null))
-        assertEquals(listOf("Salt"), list())
-    }
-
-    @Test fun whatYouTypedStays() = with(World()) {
-        write(Shop.remove(Shop.add("3 onion", null, 1).draft!!))
-        plan(cook(mon, "dinner", "bolognese"))
-        assertTrue("Onion 1" in list())
-        write(Shop.add("2 onion", item("onion"), 2).draft!!)
-        assertTrue("Onion 3" in list())
-        plan(dinner().copy(deleted = true))
-        assertEquals(listOf("Onion 2"), list())
-    }
-
-    @Test fun ownQuantity() = with(World()) {
-        plan(cook(mon, "dinner", "bolognese"))
-        write(Shop.setOwnQuantity(item("onion"), "2"))
-        assertTrue("Onion 3" in list())
-        write(Shop.setOwnQuantity(item("onion"), ""))
-        assertTrue("Onion 1" in list())
-        assertEquals("1", Shop.quantity(Shop.rename(item("onion"), "red onion", null).first()))
-    }
-
-    @Test fun editingARecipe() = with(World()) {
-        plan(cook(mon, "dinner", "lasagne"), mark(tue, "lunch", "leftovers"))
-        write(Shop.checkOut(item("salt")))
-        recipe(lasagne.copy(ingredients = "300 g pasta\nsalt\n1 egg"))
-        assertEquals(listOf("Egg 2", "Pasta 600 g"), list())
-        recipe(recipes["lasagne"]!!.copy(deleted = true))
+    @Test fun aBagOfRiceLastsSeveralMeals() = with(World()) {
+        plan(cook(mon, "dinner", "curry"), cook(tue, "dinner", "risotto"))
+        write(Shop.setPack(row("rice").item, "1kg"))
+        assertEquals("1 kg" to "500 g", row("rice").let { it.amount to it.missing })
+        buy("rice", "onion", "salt", "oil")
         assertEquals(emptyList<String>(), list())
-        assertTrue(dinner().deleted)
+        assertEquals(listOf("Oil", "Onion 2", "Rice 1 kg", "Salt"), atHome())
+        tick(mon, "dinner")
+        assertEquals(listOf("Oil", "Onion 1", "Rice 800 g", "Salt"), atHome())
+        assertEquals(emptyList<String>(), list())
+        plan(*listOf(7L, 8L, 9L).map { cook(Dates.addDays(mon, it), "dinner", "curry") }.toTypedArray())
+        assertEquals("1 kg" to "100 g", row("rice").let { it.amount to it.missing })
     }
 
-    @Test fun pastMealsAddNothing() = with(World()) {
-        plan(cook("2026-12-18", "dinner", "lasagne"), mark(today, "lunch", "leftovers"))
+    @Test fun cookingTakesEveryDoseAndGivesItBack() = with(World()) {
+        home("1 kg rice")
+        plan(cook(mon, "dinner", "curry"), mark(tue, "lunch", "leftovers"))
+        tick(mon, "dinner")
+        assertEquals(listOf("Rice 600 g"), atHome())
+        assertTrue(dinner().cooked); assertEquals(mapOf("shop:rice" to "400 g"), dinner().used)
         assertEquals(emptyList<String>(), list())
+        tick(mon, "dinner")
+        assertEquals(listOf("Rice 1 kg"), atHome())
+        tick(mon, "dinner")
+        plan(cook(mon, "dinner", "risotto"))
+        assertEquals(listOf("Rice 1 kg"), atHome())
+        assertFalse(dinner().cooked); assertTrue(dinner().used.isEmpty())
+    }
+
+    @Test fun neverBelowZero() = with(World()) {
+        home("150 g rice")
+        plan(cook(mon, "dinner", "curry"))
+        assertEquals("50 g", row("rice").missing)
+        tick(mon, "dinner")
+        assertEquals(emptyList<String>(), atHome())
+        tick(mon, "dinner")
+        assertEquals(listOf("Rice 150 g"), atHome())
+    }
+
+    @Test fun thrownAway() = with(World()) {
+        home("1 kg rice")
+        plan(cook(mon, "dinner", "curry"))
+        assertEquals(listOf("Onion 1", "Salt"), list())
+        write(Shop.setStock(item("rice"), null))
+        assertTrue("Rice 200 g" in list())
+        write(Shop.setStock(item("rice"), "50g"))
+        assertTrue("Rice 150 g" in list())
+    }
+
+    @Test fun haveItAlready() = with(World()) {
+        home("50 g rice")
+        plan(cook(mon, "dinner", "curry"))
+        write(Shop.haveAtHome(row("rice")), Shop.haveAtHome(row("salt")))
+        assertEquals(listOf("Rice 200 g", "Salt"), atHome())
+        assertEquals(listOf("Onion 1"), list())
+    }
+
+    @Test fun rowQuantity() = with(World()) {
+        plan(cook(mon, "dinner", "curry"))
+        assertEquals("", Shop.rowQuantity(row("onion")))
+        write(Shop.setRowQuantity(row("onion"), "2", 5))
+        assertEquals("2" to "3", Shop.rowQuantity(row("onion")) to row("onion").amount)
+        write(Shop.setRowQuantity(row("onion"), "", 5))
+        assertEquals("1", row("onion").amount)
+        write(Shop.toggleCart(row("onion").item, 9, "1"))
+        write(Shop.setRowQuantity(row("onion"), "6", 5))
+        assertEquals("6", view().cart.single().amount)
+        clear()
+        assertEquals(listOf("Onion 6"), atHome())
+    }
+
+    @Test fun onlyIngredientsAreKeptAtHome() = with(World()) {
+        write(Shop.add("2 soap", null, 1).draft!!, Shop.add("6 eggs", null, 1).draft!!)
+        home("2 eggs")
+        buy("soap", "eggs")
+        assertEquals(listOf("Eggs 8"), atHome())
+        assertFalse(item("soap").onList); assertEquals(1, item("soap").timesBought); assertNull(item("soap").stock)
+    }
+
+    @Test fun addingToHome() = with(World()) {
+        home("1 kg rice"); home("500 g rice"); home("rice")
+        assertEquals(listOf("Rice 1.5 kg"), atHome())
+        assertNull(Shop.addToHome(" ", null, 1))
+    }
+
+    @Test fun pastCookedAndDeleted() = with(World()) {
+        plan(cook("2026-12-18", "dinner", "curry"), cook(mon, "dinner", "curry"), cook(tue, "dinner", "curry"))
+        tick(mon, "dinner")
+        assertEquals(listOf("Onion 1", "Rice 200 g", "Salt"), list())
+        recipe(curry.copy(ingredients = "1 egg"))
+        assertEquals(listOf("Egg 1"), list())
+        recipe(curry.copy(deleted = true))
+        assertEquals(emptyList<String>(), list())
+        assertEquals(listOf(Meals.id(tue, "dinner")), meals.values.filter { it.deleted }.map { it.id })
+    }
+
+    @Test fun regeneratingKeepsCookedMeals() = with(World()) {
+        plan(cook(mon, "dinner", "curry"))
+        tick(mon, "dinner")
+        assertFalse(gen(meals, recipes.values.toList(), replace = true).any { it.id == Meals.id(mon, "dinner") })
     }
 
     @Test fun jsonMatchesTheWeb() {
-        val m = cook(mon, "dinner", "r1").copy(listed = Listed("r1", 2), updatedAt = 5, deviceId = "d")
+        val m = cook(mon, "dinner", "r1").copy(cooked = true, used = mapOf("shop:rice" to "400 g"), updatedAt = 5, deviceId = "d")
         assertEquals(m, Codec.decode(Codec.encode(m)))
         val old = Codec.decode(PlannerJson.parseToJsonElement("""{"type":"shopItem","id":"shop:milk","updatedAt":1,"deviceId":"w","deleted":false,"title":"Milk"}""") as kotlinx.serialization.json.JsonObject) as ShopItem
-        assertTrue(old.own && old.needs.isEmpty())
+        assertTrue(old.stock == null && old.pack == "" && old.buying == null)
     }
 }

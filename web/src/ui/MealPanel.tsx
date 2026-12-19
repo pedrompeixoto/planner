@@ -4,7 +4,7 @@ import { mealId, MEAL_SLOTS, normalizeShopName, parseIngredients, scaleQuantity,
 import { createMemo, createSignal, For, onMount, Show } from 'solid-js'
 import { store } from '../core/app'
 import { formatShortDate } from './format'
-import { clearMeal, cookMeal, leftovers, mealPlan, notCooking, reroll } from './meal-actions'
+import { clearMeal, cookMeal, leftovers, mealPlan, notCooking, reroll, toggleCooked } from './meal-actions'
 import { panelKeys } from './panel'
 import { setDetails } from './state'
 
@@ -50,6 +50,12 @@ export function MealPanel(props: { date: LocalDate; slot: MealSlot }) {
           <span class="muted"> · {planned()!.doses} doses</span>
         </Show>
       </h2>
+      <Show when={kind() === 'cook'}>
+        <label class="check-label">
+          <input type="checkbox" checked={planned()!.meal.cooked} onChange={() => toggleCooked(props.date, props.slot)} />
+          Cooked: take its ingredients out of what's at home
+        </label>
+      </Show>
       <div class="row meal-buttons">
         <button onClick={() => reroll(props.date, props.slot)}>Random</button>
         <button classList={{ active: kind() === 'leftovers' }} onClick={() => leftovers(props.date, props.slot)}>

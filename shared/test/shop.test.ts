@@ -146,11 +146,11 @@ describe('cart', () => {
   })
   it('clear: bought items leave the list and count', () => {
     const items = [shop('Milk', { inCart: true, cartedAt: 5, timesBought: 1 }), shop('Eggs')]
-    expect(clearCart(items)).toEqual([expect.objectContaining({ title: 'Milk', onList: false, inCart: false, timesBought: 2 })])
+    expect(clearCart(items, new Set())).toEqual([expect.objectContaining({ title: 'Milk', onList: false, inCart: false, timesBought: 2 })])
   })
   it('empties itself at the end of the day', () => {
     const items = [shop('Old', { inCart: true, cartedAt: 99 }), shop('New', { inCart: true, cartedAt: 100 })]
-    expect(titles(staleCart(items, 100))).toEqual(['Old'])
+    expect(titles(staleCart(items, 100, new Set()))).toEqual(['Old'])
   })
   it('uncheck all', () => {
     expect(uncheckAll([shop('Milk', { inCart: true, cartedAt: 5 })])).toEqual([expect.objectContaining({ inCart: false, cartedAt: null, onList: true })])

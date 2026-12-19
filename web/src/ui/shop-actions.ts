@@ -1,8 +1,9 @@
 // Shopping-list writes shared by the Shop screen, `:buy` and the app's day-change cleanup.
 
-import { addToShopList, parseShopInput, shopItemId, staleCart, type ShopItem } from '@planner/shared'
+import { addToHome, addToShopList, parseShopInput, shopItemId, staleCart } from '@planner/shared'
 import { untrack } from 'solid-js'
 import { store } from '../core/app'
+import { ingredientIds } from './meal-actions'
 import { flash } from './state'
 
 /** Puts typed text on the list; returns the item's id (null if nothing was typed). */
@@ -22,8 +23,14 @@ const startOfToday = () => {
 
 /** The cart empties itself at the end of the day (run at start and when the date changes). */
 export function clearStaleCart() {
-  const drafts = untrack(() => staleCart(store.map('shopItem').values(), startOfToday()))
+  const drafts = untrack(() => staleCart(store.map('shopItem').values(), startOfToday(), ingredientIds()))
   if (drafts.length) store.commit(drafts, 'cart cleared')
 }
 
-export const shopItems = (): ShopItem[] => store.live('shopItem')
+/** Puts typed text at home ("1 kg rice"); returns the item's id (null if nothing was typed). */
+export function addHomeText(text: string): string | null {
+  const id = shopItemId(parseShopInput(text).title)
+  const draft = addToHome(text, store.peek('shopItem', id), Date.now())
+  if (draft) store.commit([draft], 'at home')
+  return draft ? id : null
+}

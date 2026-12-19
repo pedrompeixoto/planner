@@ -145,6 +145,13 @@ const pasta = async (p) => {
   return p.$eval('.srow:has(.title:text-is("Pasta")) .shop-qty', (e) => e.textContent).catch(() => p.textContent('.srow:has(.title:text-is("Pasta")) .shop-qty', { timeout: 2000 }))
 }
 check('so does its shopping', (await pasta(b.page)) === '750 g')
+// B buys the pasta: A has it at home, and off its list
+await b.page.click('.srow:has(.title:text-is("Pasta")) .check')
+await b.page.keyboard.press('C')
+await syncNow(b.page)
+await a.page.keyboard.press('8')
+const aHome = await eventually(a.page, () => shopRows(a.page), (r) => r.join() === 'Pasta')
+check('what B buys is at home on A', aHome.join() === 'Pasta', aHome.join())
 await b.page.keyboard.press('7')
 for (const k of ['d', 'd', 'y']) await b.page.keyboard.press(k)
 await syncNow(b.page)

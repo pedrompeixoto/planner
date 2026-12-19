@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,12 +52,13 @@ import app.planner.core.Meals
 import app.planner.core.Quantity
 import app.planner.core.Recipe
 import app.planner.core.Shop
+import app.planner.core.ShopItem
 import kotlinx.coroutines.launch
 
 private fun slotLabel(slot: String) = slot.replaceFirstChar { it.uppercase() }
 private fun slotNames(r: Recipe) = Meals.SLOTS.filter { it in r.slots }.joinToString(", ", transform = ::slotLabel)
 
-/** Meals: the plan, the shopping list it feeds, and the recipes it picks from. */
+/** Meals: the plan, the shopping list it feeds, what's at home, and the recipes it picks from. */
 @Composable
 fun MealsScreen(app: AppState) {
     val t = LocalTokens.current
@@ -83,6 +85,7 @@ fun MealsScreen(app: AppState) {
             when (app.mealsTab) {
                 MealsTab.PLAN -> PlanTab(app)
                 MealsTab.SHOPPING -> ShopScreen(app)
+                MealsTab.HOME -> HomeTab(app)
                 MealsTab.RECIPES -> RecipesTab(app)
             }
         }
@@ -111,6 +114,10 @@ private fun PlanTab(app: AppState) {
             TextButton(onClick = { generating = true }) { Text("Generate", color = t.accent) }
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
+            // yesterday's dinner is often ticked the morning after
+            val yesterday = Dates.addDays(app.today, -1)
+            if (earlier == 0 && Meals.SLOTS.any { s -> plan[Meals.id(yesterday, s)]?.let { it.meal.kind == "cook" && !it.meal.cooked } == true })
+                item(key = "yesterday") { DayMeals(app, yesterday, plan) { slot -> open = yesterday to slot } }
             for (w in -earlier..2) {
                 val monday = Dates.addDays(thisWeek, w * 7L)
                 item(key = "week:$monday") {
@@ -137,7 +144,7 @@ private fun DayMeals(app: AppState, date: String, plan: Map<String, Meals.Planne
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(t.surface).padding(vertical = 6.dp),
     ) {
         Text(
-            if (date == app.today) "Today" else shortDate(date), Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+            when (date) { app.today -> "Today"; Dates.addDays(app.today, -1) -> "Yesterday"; else -> shortDate(date) }, Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
             color = if (date == app.today) t.accent else t.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
         )
         Meals.SLOTS.forEach { slot ->
@@ -149,9 +156,11 @@ private fun DayMeals(app: AppState, date: String, plan: Map<String, Meals.Planne
                 Text(slotLabel(slot), Modifier.width(78.dp), color = t.muted, fontSize = 12.sp)
                 Text(
                     p?.title ?: "—", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
-                    color = if (p?.meal?.kind == "cook") t.text else t.muted,
+                    color = if (p?.meal?.kind == "cook" && !p.meal.cooked) t.text else t.muted,
+                    textDecoration = if (p?.meal?.cooked == true) TextDecoration.LineThrough else null,
                 )
                 if (p != null && p.doses > 1) Text("${p.doses} doses", color = t.accent, fontSize = 12.sp)
+                if (p?.meal?.kind == "cook" && (date <= app.today || p.meal.cooked)) CheckBox(p.meal.cooked, { app.toggleCooked(p.meal.id) })
             }
         }
     }
@@ -212,6 +221,10 @@ private fun MealSheet(app: AppState, date: String, slot: String, onClose: () -> 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(p?.title ?: "Nothing planned", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 if (p != null && p.doses > 1) Text("  ${p.doses} doses", color = t.accent, fontSize = 14.sp)
+            }
+            if (kind == "cook") Row(Modifier.fillMaxWidth().clickable { app.toggleCooked(p.meal.id) }, verticalAlignment = Alignment.CenterVertically) {
+                CheckBox(p.meal.cooked, { app.toggleCooked(p.meal.id) })
+                Text("Cooked: take its ingredients out of what's at home", Modifier.padding(start = 6.dp), fontSize = 14.sp)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(false, { app.reroll(date, slot) }, { Text("Random") })
@@ -339,18 +352,104 @@ private fun RecipeSheet(app: AppState, r: Recipe, onClose: () -> Unit) {
     }
 }
 
-/** Today's line under the habits: its meals, tap → the plan. */
+// ---- at home -------------------------------------------------------------------------
+
+/** Ingredients in stock. Buying one puts it here, ticking a meal as cooked takes it out. */
 @Composable
-fun MealsLine(app: AppState) {
+private fun HomeTab(app: AppState) {
+    val t = LocalTokens.current
+    val snap by app.repo.state.collectAsState()
+    val aisles = remember(snap.shopItems) { Shop.home(snap.shopItems.values) }
+    val needs = remember(snap.meals, snap.recipes, app.today) { snap.needs(app.today) }
+    var editing by remember { mutableStateOf<String?>(null) }
+    if (aisles.isEmpty()) Text(
+        "Nothing here yet. Tap + to add what you have: \"1 kg rice\", or just \"salt\". Ingredients you buy land here when you clear the cart, " +
+            "and ticking a meal as cooked takes them out. The shopping list only asks for what's missing.",
+        color = t.muted, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clickable { app.quickAddPrefill = "" }.padding(16.dp),
+    )
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
+        aisles.forEach { a ->
+            item(key = "aisle:" + a.name) { SectionTitle(a.name.ifEmpty { "Other" }) }
+            items(a.items, key = { it.id }) { item ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(if (app.highlight == item.id) t.accentSoft else t.bg)
+                        .clickable { editing = item.id }
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val need = needs[item.id]?.quantity ?: ""
+                        if (need.isNotEmpty()) Text("meals need $need", color = t.muted, fontSize = 12.sp)
+                    }
+                    Text(item.stock.orEmpty().ifEmpty { "some" }, color = t.muted, fontSize = 13.sp, fontFamily = Mono)
+                }
+            }
+        }
+    }
+    editing?.let { id -> snap.shopItems[id]?.takeIf { !it.deleted && it.stock != null }?.let { HomeSheet(app, it, id in needs) { editing = null } } }
+}
+
+/** What's left of something, how it's sold, or that it's gone. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeSheet(app: AppState, item: ShopItem, needed: Boolean, onClose: () -> Unit) {
+    val t = LocalTokens.current
+    var stock by remember { mutableStateOf(item.stock ?: "") }
+    var pack by remember { mutableStateOf(item.pack) }
+    var aisle by remember { mutableStateOf(item.aisle) }
+    val sheet = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+    fun save() {
+        onClose()
+        val next = Shop.setPack(if (stock.trim() != item.stock) Shop.setStock(item, stock) else item, pack).copy(aisle = aisle.trim())
+        if (next != item) app.repo.commit(listOf(next), "at home")
+    }
+    ModalBottomSheet(onDismissRequest = { save() }, sheetState = sheet, containerColor = t.surface) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(item.title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(stock, { stock = it }, Modifier.weight(1f), label = { Text("Left at home") }, placeholder = { Text("some") }, singleLine = true)
+                OutlinedTextField(pack, { pack = it }, Modifier.weight(1f), label = { Text("Sold in packs of") }, placeholder = { Text("e.g. 1 kg") }, singleLine = true)
+            }
+            OutlinedTextField(aisle, { aisle = it }, Modifier.fillMaxWidth(), label = { Text("Aisle") }, singleLine = true)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    onClose()
+                    app.commit(listOf(Shop.setStock(item, null)), "${item.title} gone" + if (needed) ", back on the shopping list" else "")
+                }) { Text("Gone", color = t.danger) }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = { save() }) { Text("Save") }
+            }
+            Text("Gone: finished, or it went bad. If coming meals need it, it goes back on the shopping list.", color = t.muted, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Today's meals under the habits: tick what's cooked, tap a name → the plan. */
+@Composable
+fun TodayMeals(app: AppState) {
     val t = LocalTokens.current
     val snap by app.repo.state.collectAsState()
     val meals = remember(snap.meals, snap.recipes, app.today) {
         val plan = Meals.plan(snap.meals.values, snap.recipes)
-        Meals.SLOTS.mapNotNull { plan[Meals.id(app.today, it)]?.title }
+        Meals.SLOTS.mapNotNull { plan[Meals.id(app.today, it)] }
     }
     if (meals.isEmpty()) return
-    Text(
-        "🍽 " + meals.joinToString(" · ") + " →", color = t.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth().clickable { app.openMeals(MealsTab.PLAN) }.padding(horizontal = 16.dp, vertical = 10.dp),
-    )
+    SectionTitle("Meals")
+    meals.forEach { p ->
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (p.meal.kind == "cook") CheckBox(p.meal.cooked, { app.toggleCooked(p.meal.id) }) else Spacer(Modifier.width(36.dp))
+            Row(Modifier.weight(1f).clickable { app.openMeals(MealsTab.PLAN) }.padding(start = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(slotLabel(p.meal.slot), Modifier.width(78.dp), color = t.muted, fontSize = 12.sp)
+                Text(
+                    p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
+                    color = if (p.meal.kind == "cook" && !p.meal.cooked) t.text else t.muted,
+                    textDecoration = if (p.meal.cooked) TextDecoration.LineThrough else null,
+                )
+            }
+        }
+    }
 }

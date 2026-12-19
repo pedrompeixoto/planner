@@ -348,7 +348,41 @@ check('emptied meal comes off the list', (await cell(2)) === '—' && (await buy
 await keys('u')
 check('undo puts both back', (await buying('Pasta')) === '1.25 kg')
 await keys('1')
-check('today shows its meals', (await page.textContent('.link-row:has-text("🍽")'))?.includes('Lasagne'))
+check('today shows its meals', (await texts('.meal-today .title')).includes('Lasagne'))
+
+// ---- At home ------------------------------------------------------------------------------
+const atHome = async (name) => {
+  await keys('8')
+  const row = `.srow:has(.title:text-is("${name}")) .shop-qty`
+  return (await page.$(row)) ? page.textContent(row) : null
+}
+const onShop = async (name) => {
+  await keys('5', 'g', 'g')
+  for (let i = 0; i < 20 && (await page.textContent('.srow.cursor .title')) !== name; i++) await keys('j')
+}
+await onShop('Pasta')
+await keys('p')
+await type('1kg')
+await keys('Enter')
+check('whole packs, with what is needed', (await page.textContent('.srow.cursor .shop-qty'))?.replace(/\s+/g, ' ').trim() === 'need 1.25 kg2 kg', (await page.textContent('.srow.cursor .shop-qty')) ?? '')
+await keys('x', 'C')
+check('bought: off the list and at home', (await buying('Pasta')) === null && (await atHome('Pasta'))?.endsWith('2 kg'), (await atHome('Pasta')) ?? '')
+await shot('home')
+await keys('1')
+await page.click('.meal-today:has-text("Lasagne") .check')
+check('cooked takes both doses out', (await atHome('Pasta'))?.endsWith('1.5 kg'), (await atHome('Pasta')) ?? '')
+check('and nothing new to buy', (await buying('Pasta')) === null)
+await keys('6', 't', 'l', 'l', 'x')
+check('unticking puts them back', (await atHome('Pasta'))?.endsWith('2 kg'), (await atHome('Pasta')) ?? '')
+await keys('d', 'd')
+check('gone: back on the list', (await atHome('Pasta')) === null && (await buying('Pasta'))?.endsWith('2 kg'), (await buying('Pasta')) ?? '')
+await onShop('Mince')
+await keys('d', 'd', 'y')
+check('have it already', (await buying('Mince')) === null && (await atHome('Mince'))?.endsWith('1 kg'), (await atHome('Mince')) ?? '')
+await keys('o')
+await type('salt')
+await keys('Enter', 'Escape')
+check('added by hand, no amount', (await atHome('Salt'))?.trim() === 'some')
 
 // ---- Reminders: an entry that started 2 min ago with "@0" fires right away ------
 await keys(':')

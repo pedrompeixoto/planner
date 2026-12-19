@@ -34,7 +34,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 enum class Screen(val label: String) { TODAY("Today"), TODO("Todo"), AGENDA("Agenda"), HABITS("Habits"), MEALS("Meals"), SETTINGS("Settings") }
 /** The switch at the top of Meals. */
-enum class MealsTab(val label: String) { PLAN("Plan"), SHOPPING("Shopping"), RECIPES("Recipes") }
+enum class MealsTab(val label: String) { PLAN("Plan"), SHOPPING("Shopping"), HOME("At home"), RECIPES("Recipes") }
 
 /** UI-level state and actions shared by the screens. */
 class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) {
@@ -122,13 +122,29 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
         recipeOpen = r.id
     }
 
-    /** Writes changes to the plan or to recipes, with the shopping list following in the same step. */
+    /** Writes changes to the plan or to recipes, with what they give back to what's at home. */
     fun commitMeals(label: String, meals: List<Meal> = emptyList(), recipes: List<Recipe> = emptyList(), extra: List<Rec> = emptyList(), undoable: Boolean = true) =
-        commit(repo.state.value.withShopping(today, repo.now(), meals, recipes) + extra, label, undoable)
+        commit(repo.state.value.mealWrites(today, meals, recipes) + extra, label, undoable)
 
-    /** Changes one meal; what it has already put on the list is remembered, so only the difference changes. */
     fun setMeal(date: String, slot: String, label: String, change: (Meal) -> Meal) =
-        commitMeals(label, listOf(change(Meals.new(date, slot).copy(listed = repo.state.value.meals[Meals.id(date, slot)]?.listed))), undoable = false)
+        commitMeals(label, listOf(change(Meals.new(date, slot))), undoable = false)
+
+    /** Cooked: its ingredients come out of what's at home. Again: they go back. */
+    fun toggleCooked(id: String) {
+        val s = repo.state.value
+        val out = Meals.tick(s.meals, s.recipes, s.shopItems, today, id)
+        if (out.isNotEmpty()) repo.commit(out, if (s.meals[id]?.cooked == true) "not cooked" else "cooked")
+    }
+
+    /** Puts typed text at home ("1 kg rice"). */
+    fun addHome(text: String) {
+        val it = Shop.addToHome(text, repo.state.value.shopItems[Shop.id(Shop.parse(text).title)], repo.now()) ?: return
+        repo.commit(listOf(it), "at home")
+        highlight = it.id
+    }
+
+    /** Items your recipes use: kept at home once bought. */
+    fun ingredientIds() = Meals.items(repo.state.value.recipes.values)
 
     fun reroll(date: String, slot: String) {
         val s = repo.state.value
@@ -162,7 +178,7 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
     /** The cart empties itself at the end of the day: what was ticked before today counts as bought. */
     fun clearStaleCart() {
         val start = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val d = Shop.staleCart(repo.state.value.shopItems.values, start)
+        val d = Shop.staleCart(repo.state.value.shopItems.values, start, ingredientIds())
         if (d.isNotEmpty()) repo.commit(d, "cart cleared")
     }
 

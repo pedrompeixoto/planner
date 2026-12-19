@@ -76,7 +76,7 @@ fun TodayScreen(app: AppState) {
         if (m.now.isNotEmpty() || m.next != null || m.earlier.isNotEmpty() || m.later.isNotEmpty()) NowCard(app, m, nowMinute)
 
         HabitStrip(app)
-        MealsLine(app)
+        TodayMeals(app)
         ShopLine(app)
 
         SectionTitle("Tasks")

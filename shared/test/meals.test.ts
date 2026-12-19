@@ -6,18 +6,21 @@ import {
   emptyMeals,
   generateMeals,
   mealId,
+  mealNeeds,
+  mealWrites,
   newMeal,
   parseIngredients,
   planMeals,
+  recipeItems,
   rerollMeal,
   seededRandom,
-  withShopping,
+  tickCooked,
   type MealContext,
   type MealDraft,
   type RecipeDraft,
 } from '../src/meals'
-import { addQuantities, scaleQuantity } from '../src/quantity'
-import { addToShopList, checkOut, removeFromShopList, renameShopItem, setOwnQuantity, shopItemId, shopQuantity, toggleCart } from '../src/shop'
+import { addQuantities, restock, roundToPack, scaleQuantity, takeQuantity } from '../src/quantity'
+import { addToHome, addToShopList, clearCart, haveAtHome, homeView, rowQuantity, setPack, setRowQuantity, setStock, shopItemId, shopRow, shopView, toggleCart } from '../src/shop'
 import type { Meal, MealSlot, Recipe, ShopItem } from '../src/types'
 
 // Same cases as android/.../core/MealsTest.kt
@@ -33,22 +36,35 @@ const byId = <T extends { id: string }>(xs: T[]) => new Map(xs.map((x) => [x.id,
 const cook = (date: string, slot: MealSlot, recipeId: string, p: Partial<MealDraft> = {}) => newMeal(date, slot, { recipeId, title: recipeId.toUpperCase(), ...p })
 const opts = { from: MON, today: TODAY, seed: 's' }
 
-/** A little store: applies what withShopping returns. */
+/** A little store: applies what the meal functions return. */
 function world(recipes: Recipe[]) {
-  const c = { meals: new Map<string, Meal>(), recipes: byId(recipes), items: new Map<string, ShopItem>(), today: TODAY, now: 50 }
-  const write = (xs: { type: string; id: string }[]) => {
+  const c = { meals: new Map<string, Meal>(), recipes: byId(recipes), items: new Map<string, ShopItem>(), today: TODAY }
+  const write = (...xs: ({ type: string; id: string } | null)[]) => {
     for (const x of xs) {
-      const m = x.type === 'meal' ? c.meals : x.type === 'recipe' ? c.recipes : c.items
-      ;(m as Map<string, unknown>).set(x.id, { updatedAt: 1, deviceId: 'd', ...x })
+      const m = x!.type === 'meal' ? c.meals : x!.type === 'recipe' ? c.recipes : c.items
+      ;(m as Map<string, unknown>).set(x!.id, { updatedAt: 1, deviceId: 'd', ...x })
     }
   }
+  const needs = () => mealNeeds(planMeals(c.meals.values(), c.recipes), TODAY)
+  const view = () => shopView(c.items.values(), needs())
+  const item = (name: string) => c.items.get(shopItemId(name))!
+  const row = (name: string) => shopRow(item(name), needs().get(shopItemId(name)))!
   return {
     c: c as MealContext,
     write,
-    meals: (...m: MealDraft[]) => write(withShopping(c, m)),
-    recipe: (r: Recipe) => write(withShopping(c, [], [r])),
-    item: (name: string) => c.items.get(shopItemId(name))!,
-    list: () => [...c.items.values()].filter((i) => i.onList && !i.deleted).map((i) => `${i.title} ${shopQuantity(i)}`.trim()).sort(),
+    item,
+    row,
+    view,
+    meals: (...m: MealDraft[]) => write(...mealWrites(c, m)),
+    recipe: (r: Recipe) => write(...mealWrites(c, [], [r])),
+    home: (text: string) => write(addToHome(text, c.items.get(shopItemId(text.replace(/^\S*\d\S*( k?g| l)? /, ''))), 1)),
+    buy: (...names: string[]) => {
+      for (const n of names) write(toggleCart(row(n).item, 9, row(n).amount))
+      write(...clearCart(c.items.values(), recipeItems(c.recipes.values())))
+    },
+    cook: (date: string, slot: MealSlot) => write(...tickCooked(c, mealId(date, slot))),
+    list: () => view().aisles.flatMap((a) => a.items).map((r) => `${r.title} ${r.amount}`.trim()).sort(),
+    atHome: () => homeView(c.items.values()).flatMap((a) => a.items).map((i) => `${i.title} ${i.stock}`.trim()).sort(),
   }
 }
 
@@ -67,6 +83,40 @@ describe('quantities', () => {
     expect(scaleQuantity('500 g', 2)).toBe('1 kg')
     expect(scaleQuantity('1.5', 3)).toBe('4.5')
     expect(scaleQuantity('', 2)).toBe('')
+  })
+  it.each([
+    [null, '200 g', null, '', '200 g'],
+    [null, '', null, '', ''], // needed, no amount
+    ['1 kg', '200 g', '800 g', '200 g', null],
+    ['2 kg', '255 g', '1.745 kg', '255 g', null],
+    ['200 g', '300 g', null, '200 g', '100 g'],
+    ['1 kg', '1000 g', null, '1 kg', null],
+    ['', '300 g', '', '', null], // some: covers it
+    ['half a bag', '300 g', 'half a bag', '', null],
+    ['1 kg', '', '1 kg', '', null],
+    ['2 + 500 g', '3', '500 g', '2', '1'],
+    ['200 g', '2', '200 g', '', '2'], // not comparable
+    ['1 l', '2 tbsp', '970 ml', '30 ml', null],
+    ['1 kg', '1 tsp', '1 kg', '', null], // a spoon of it: covered
+    ['2 tbsp', '3 tsp', '15 ml', '15 ml', null],
+  ])('%j minus %j', (have, want, left, used, missing) => expect(takeQuantity(have, want)).toEqual({ left, used, missing }))
+  it.each([
+    ['300 g', '1 kg', '1 kg'],
+    ['1.2 kg', '1 kg', '2 kg'],
+    ['1 kg', '1 kg', '1 kg'],
+    ['7', '6', '12'],
+    ['0.5', '', '1'], // no half onions
+    ['300 g', '', '300 g'],
+    ['', '1 kg', '1 kg'],
+    ['2 tbsp', '750 ml', '750 ml'],
+    ['2 + 300 g', '500 g', '2 + 500 g'],
+    ['300 g', '2', '300 g'],
+  ])('%j in packs of %j → %s', (missing, pack, buy) => expect(roundToPack(missing, pack)).toBe(buy))
+  it('restock', () => {
+    expect(restock('200 g', '1 kg')).toBe('1.2 kg')
+    expect(restock(null, '1 kg')).toBe('1 kg')
+    expect(restock('200 g', '')).toBe('')
+    expect(restock(null, '2 tbsp')).toBe('') // nobody buys two spoons
   })
 })
 
@@ -183,87 +233,126 @@ describe('autoPlanFrom', () => {
   ])('%s day %s last %s → %s', (today, day, last, from) => expect(autoPlanFrom(today, day, last)).toBe(from))
 })
 
-describe('the shopping list', () => {
-  const lasagne = recipe('lasagne', ['dinner'], '250 g pasta #dry\n200 g mince\nsalt')
-  const bolognese = recipe('bolognese', ['dinner'], '100 g pasta\n300 g mince\n1 onion')
-  const start = () => world([lasagne, bolognese])
+describe('the shopping list and what is at home', () => {
+  const curry = recipe('curry', ['dinner'], '200 g rice #dry\n1 onion\nsalt')
+  const risotto = recipe('risotto', ['dinner'], '300 g rice\n0.5 onion\n2 tbsp oil')
+  const start = () => world([curry, risotto])
   const TUE = addDays(MON, 1)
 
-  it('adds up what the meals need, on top of what you typed', () => {
+  it('needs of all meals add up; what you typed goes on top', () => {
     const w = start()
-    w.write([addToShopList('2 onion', undefined, 1).draft!])
-    w.meals(cook(MON, 'dinner', 'lasagne'), cook(TUE, 'dinner', 'bolognese'))
-    expect(w.list()).toEqual(['Mince 500 g', 'Onion 3', 'Pasta 350 g', 'Salt'])
-    expect(w.item('pasta').aisle).toBe('Dry')
-    expect(w.c.meals.get(mealId(MON, 'dinner'))!.listed).toEqual({ recipeId: 'lasagne', doses: 1 })
+    w.meals(cook(MON, 'dinner', 'curry'), cook(TUE, 'dinner', 'risotto'))
+    expect(w.list()).toEqual(['Oil 2 tbsp', 'Onion 2', 'Rice 500 g', 'Salt'])
+    expect(w.view().aisles.map((a) => a.name)).toEqual(['Dry', ''])
+    w.write(addToShopList('2 onion', undefined, 1).draft, addToShopList('batteries', undefined, 1).draft)
+    expect(w.list()).toContain('Onion 4')
+    expect(w.list()).toContain('Batteries')
   })
-  it('a second run adds nothing, also after buying or removing', () => {
+  it('a bag of rice lasts several meals', () => {
     const w = start()
-    w.meals(cook(MON, 'dinner', 'lasagne'))
-    expect(withShopping(w.c, [])).toEqual([])
-    w.write([checkOut(w.item('mince')), removeFromShopList(w.item('salt'))])
-    w.meals(newMeal(TUE, 'lunch', { kind: 'out' }))
-    expect(w.list()).toEqual(['Pasta 250 g'])
-  })
-  it('leftovers: one more dose, and back', () => {
-    const w = start()
-    w.meals(cook(MON, 'dinner', 'lasagne'))
-    w.write([checkOut(w.item('mince'))])
-    w.meals(newMeal(TUE, 'lunch', { kind: 'leftovers' }))
-    expect(w.list()).toEqual(['Mince 200 g', 'Pasta 500 g', 'Salt'])
-    w.meals({ ...w.c.meals.get(mealId(TUE, 'lunch'))!, deleted: true })
-    expect(w.list()).toEqual(['Pasta 250 g', 'Salt'])
-  })
-  it('swapping a meal: the old ingredients go unless bought or in the cart', () => {
-    const w = start()
-    w.meals(cook(MON, 'dinner', 'lasagne'))
-    w.write([toggleCart(w.item('salt'), 9)])
-    w.meals(cook(MON, 'dinner', 'bolognese', { listed: w.c.meals.get(mealId(MON, 'dinner'))!.listed }))
-    expect(w.list()).toEqual(['Mince 300 g', 'Onion 1', 'Pasta 100 g', 'Salt'])
-    w.meals({ ...w.c.meals.get(mealId(MON, 'dinner'))!, kind: 'out', recipeId: null })
-    expect(w.list()).toEqual(['Salt'])
-  })
-  it('what you typed stays when the meal goes; an old quantity does not count', () => {
-    const w = start()
-    w.write([removeFromShopList(addToShopList('3 onion', undefined, 1).draft as ShopItem)])
-    w.meals(cook(MON, 'dinner', 'bolognese'))
-    expect(w.list()).toContain('Onion 1')
-    w.write([addToShopList('2 onion', w.item('onion'), 2).draft!])
-    expect(w.list()).toContain('Onion 3')
-    w.meals({ ...w.c.meals.get(mealId(MON, 'dinner'))!, deleted: true })
-    expect(w.list()).toEqual(['Onion 2'])
-  })
-  it('your own quantity can be set and taken away', () => {
-    const w = start()
-    w.meals(cook(MON, 'dinner', 'bolognese'))
-    w.write([setOwnQuantity(w.item('onion'), '2')])
-    expect(w.list()).toContain('Onion 3')
-    w.write([setOwnQuantity(w.item('onion'), '')])
-    expect(w.list()).toContain('Onion 1')
-  })
-  it('editing a recipe updates its coming meals', () => {
-    const w = start()
-    w.meals(cook(MON, 'dinner', 'lasagne'), newMeal(TUE, 'lunch', { kind: 'leftovers' }))
-    w.write([checkOut(w.item('salt'))])
-    w.recipe({ ...lasagne, ingredients: '300 g pasta\nsalt\n1 egg' })
-    expect(w.list()).toEqual(['Egg 2', 'Pasta 600 g'])
-  })
-  it('deleting a recipe empties its coming meals', () => {
-    const w = start()
-    w.meals(cook(MON, 'dinner', 'lasagne'))
-    w.recipe({ ...lasagne, deleted: true })
+    w.meals(cook(MON, 'dinner', 'curry'), cook(TUE, 'dinner', 'risotto'))
+    w.write(setPack(w.row('rice').item, '1kg'))
+    expect(w.row('rice')).toMatchObject({ amount: '1 kg', missing: '500 g' })
+    w.buy('rice', 'onion', 'salt', 'oil')
     expect(w.list()).toEqual([])
-    expect(w.c.meals.get(mealId(MON, 'dinner'))!.deleted).toBe(true)
-  })
-  it('past meals add nothing', () => {
-    const w = start()
-    w.meals(cook(addDays(TODAY, -1), 'dinner', 'lasagne'), newMeal(TODAY, 'lunch', { kind: 'leftovers' }))
+    expect(w.atHome()).toEqual(['Oil', 'Onion 2', 'Rice 1 kg', 'Salt'])
+    w.cook(MON, 'dinner')
+    expect(w.atHome()).toEqual(['Oil', 'Onion 1', 'Rice 800 g', 'Salt'])
     expect(w.list()).toEqual([])
+    // next weeks: only what is left counts
+    w.meals(...[7, 8, 9].map((d) => cook(addDays(MON, d), 'dinner', 'curry')))
+    expect(w.row('rice')).toMatchObject({ amount: '1 kg', missing: '100 g' })
   })
-  it('renaming an item keeps what the meals need', () => {
+  it('cooking takes every dose; unticking or changing the meal gives it back', () => {
     const w = start()
-    w.meals(cook(MON, 'dinner', 'bolognese'))
-    const [m] = renameShopItem(w.item('onion'), 'red onion', undefined)
-    expect(shopQuantity(m as ShopItem)).toBe('1')
+    w.home('1 kg rice')
+    w.meals(cook(MON, 'dinner', 'curry'), newMeal(TUE, 'lunch', { kind: 'leftovers' }))
+    w.cook(MON, 'dinner')
+    expect(w.atHome()).toEqual(['Rice 600 g'])
+    expect(w.c.meals.get(mealId(MON, 'dinner'))).toMatchObject({ cooked: true, used: { 'shop:rice': '400 g' } })
+    expect(w.list()).toEqual([])
+    w.cook(MON, 'dinner')
+    expect(w.atHome()).toEqual(['Rice 1 kg'])
+    w.cook(MON, 'dinner')
+    w.meals(cook(MON, 'dinner', 'risotto'))
+    expect(w.atHome()).toEqual(['Rice 1 kg'])
+    expect(w.c.meals.get(mealId(MON, 'dinner'))).toMatchObject({ cooked: false, used: {} })
+  })
+  it('never below zero, and gives back only what it took', () => {
+    const w = start()
+    w.home('150 g rice')
+    w.meals(cook(MON, 'dinner', 'curry'))
+    expect(w.row('rice').missing).toBe('50 g')
+    w.cook(MON, 'dinner')
+    expect(w.atHome()).toEqual([])
+    w.cook(MON, 'dinner')
+    expect(w.atHome()).toEqual(['Rice 150 g'])
+  })
+  it('thrown away: back on the list at once', () => {
+    const w = start()
+    w.home('1 kg rice')
+    w.meals(cook(MON, 'dinner', 'curry'))
+    expect(w.list()).toEqual(['Onion 1', 'Salt'])
+    w.write(setStock(w.item('rice'), null))
+    expect(w.list()).toContain('Rice 200 g')
+    w.write(setStock(w.item('rice'), '50g'))
+    expect(w.list()).toContain('Rice 150 g')
+  })
+  it('"have it already" covers what is missing', () => {
+    const w = start()
+    w.home('50 g rice')
+    w.meals(cook(MON, 'dinner', 'curry'))
+    w.write(haveAtHome(w.row('rice')), haveAtHome(w.row('salt')))
+    expect(w.atHome()).toEqual(['Rice 200 g', 'Salt'])
+    expect(w.list()).toEqual(['Onion 1'])
+  })
+  it('the amount you set is on top of the meals, or what went in the cart', () => {
+    const w = start()
+    w.meals(cook(MON, 'dinner', 'curry'))
+    expect(rowQuantity(w.row('onion'))).toBe('')
+    w.write(setRowQuantity(w.row('onion'), '2', 5))
+    expect([rowQuantity(w.row('onion')), w.row('onion').amount]).toEqual(['2', '3'])
+    w.write(setRowQuantity(w.row('onion'), '', 5))
+    expect(w.row('onion').amount).toBe('1')
+    w.write(toggleCart(w.row('onion').item, 9, '1'))
+    w.write(setRowQuantity(w.row('onion'), '6', 5))
+    expect(w.view().cart[0]).toMatchObject({ amount: '6' })
+    w.write(...clearCart(w.c.items.values(), recipeItems(w.c.recipes.values())))
+    expect(w.atHome()).toEqual(['Onion 6'])
+  })
+  it('only ingredients are kept at home, or what you put there yourself', () => {
+    const w = start()
+    w.write(addToShopList('2 soap', undefined, 1).draft, addToShopList('6 eggs', undefined, 1).draft)
+    w.home('2 eggs')
+    w.buy('soap', 'eggs')
+    expect(w.atHome()).toEqual(['Eggs 8'])
+    expect(w.item('soap')).toMatchObject({ onList: false, timesBought: 1, stock: null })
+  })
+  it('adding to what is at home', () => {
+    const w = start()
+    w.home('1 kg rice')
+    w.home('500 g rice')
+    expect(w.atHome()).toEqual(['Rice 1.5 kg'])
+    w.write(addToHome('rice', w.item('rice'), 1))
+    expect(w.atHome()).toEqual(['Rice 1.5 kg'])
+    expect(addToHome(' ', undefined, 1)).toBeNull()
+  })
+  it('past and cooked meals need nothing; a deleted recipe empties its meals', () => {
+    const w = start()
+    w.meals(cook(addDays(TODAY, -1), 'dinner', 'curry'), cook(MON, 'dinner', 'curry'), cook(TUE, 'dinner', 'curry'))
+    w.cook(MON, 'dinner')
+    expect(w.list()).toEqual(['Onion 1', 'Rice 200 g', 'Salt'])
+    w.recipe({ ...curry, ingredients: '1 egg' })
+    expect(w.list()).toEqual(['Egg 1'])
+    w.recipe({ ...curry, deleted: true })
+    expect(w.list()).toEqual([])
+    expect([...w.c.meals.values()].map((m) => m.deleted)).toEqual([false, false, true])
+  })
+  it('regenerating keeps cooked meals', () => {
+    const w = start()
+    w.meals(cook(MON, 'dinner', 'curry'))
+    w.cook(MON, 'dinner')
+    const got = generateMeals(w.c.meals, [...w.c.recipes.values()], { ...opts, replace: true })
+    expect(got.some((m) => m.id === mealId(MON, 'dinner'))).toBe(false)
   })
 })

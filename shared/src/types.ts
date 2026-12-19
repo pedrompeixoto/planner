@@ -134,9 +134,9 @@ export interface ShopItem extends Envelope {
   /** "" = Other */
   aisle: string
   note: string
-  /** false = known item, not to buy now (feeds suggestions) */
+  /** you put it on the list; what the planned meals need is worked out, not stored (shop.ts) */
   onList: boolean
-  /** ticked in the store; only meaningful while onList */
+  /** ticked in the store */
   inCart: boolean
   cartedAt: number | null
   /** +1 each time it leaves the list from the cart */
@@ -144,16 +144,12 @@ export interface ShopItem extends Envelope {
   /** last time it was put on the list; order within an aisle */
   addedAt: number
   createdAt: number
-  /** what the meal plan wants of it and isn't bought yet, by meal id (absent = nothing) */
-  needs?: Record<string, ShopNeed>
-  /** you put it on the list yourself, so `quantity` counts too; false = there only for `needs` (absent = true) */
-  own?: boolean
-}
-
-export interface ShopNeed {
-  /** amount for one dose: "", "2", "500 g" */
-  quantity: string
-  doses: number
+  /** at home: "1 kg", "" = some, no amount; null or absent = none */
+  stock?: string | null
+  /** how it's sold: "1 kg", "6"; what the meals need is rounded up to it */
+  pack?: string
+  /** how much went in the cart */
+  buying?: string | null
 }
 
 export type MealSlot = 'breakfast' | 'lunch' | 'dinner'
@@ -186,8 +182,10 @@ export interface Meal extends Envelope {
   note: string
   /** you picked the recipe yourself: Regenerate keeps it */
   chosen: boolean
-  /** what this meal has put on the shopping list so far */
-  listed: { recipeId: string; doses: number } | null
+  /** ticked as cooked: its ingredients are out of what's at home, and it needs nothing more */
+  cooked: boolean
+  /** what it took, by shopping item, to give back when it's unticked */
+  used: Record<string, string>
 }
 
 export type AnyRecord = Task | AgendaItem | Occurrence | Habit | HabitLog | Reminder | Setting | ShopItem | Recipe | Meal

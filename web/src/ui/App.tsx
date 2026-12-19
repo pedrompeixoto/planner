@@ -3,6 +3,7 @@ import { store, sync } from '../core/app'
 import { keymap, tokenOf, type Binding } from '../keys/keymap'
 import { Agenda } from '../screens/Agenda'
 import { Habits } from '../screens/Habits'
+import { Home } from '../screens/Home'
 import { Meals } from '../screens/Meals'
 import { Recipes } from '../screens/Recipes'
 import { Settings } from '../screens/Settings'
@@ -125,6 +126,9 @@ export function App() {
           </Match>
           <Match when={screen() === 'recipes'}>
             <Recipes />
+          </Match>
+          <Match when={screen() === 'home'}>
+            <Home />
           </Match>
           <Match when={screen() === 'settings'}>
             <Settings />

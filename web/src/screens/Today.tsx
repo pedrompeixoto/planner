@@ -16,18 +16,18 @@ import { useScreenKeys, type ListApi } from '../ui/list'
 import { AddRow } from '../ui/RowMenu'
 import { editor, setAgendaDate, setAgendaWeek, setDetails, setScreen } from '../ui/state'
 import { nowMin } from './Agenda'
-import { store } from '../core/app'
-import { mealPlan } from '../ui/meal-actions'
+import { mealPlan, shopList, toggleCooked } from '../ui/meal-actions'
+import { SLOT_LABEL } from '../ui/MealPanel'
 
 /** One stop of the cursor, in screen order. */
 type Stop = { kind: 'habit'; id: string } | { kind: 'entry'; inst: Instance }
 const stopKey = (s: Stop) => (s.kind === 'habit' ? 'h:' + s.id : s.inst.key)
 
 export function Today() {
-  const toBuy = () => store.live('shopItem').filter((x) => x.onList && !x.inCart).length
+  const toBuy = createMemo(() => shopList().toBuy)
   const meals = createMemo(() => {
     const plan = mealPlan()
-    return MEAL_SLOTS.flatMap((s) => plan.get(mealId(today(), s))?.title ?? [])
+    return MEAL_SLOTS.flatMap((s) => plan.get(mealId(today(), s)) ?? [])
   })
   const model = createDayModel(today)
   const t = createMemo(() => todayModel(model.view(), nowMin()))
@@ -211,9 +211,25 @@ export function Today() {
           </div>
         </Show>
         <Show when={meals().length}>
-          <button class="link-row shop-link" onClick={() => setScreen('meals')} title="Today's meals (6)">
-            🍽 {meals().join(' · ')} →
-          </button>
+          <h3 class="section">Meals</h3>
+          <For each={meals()}>
+            {(p) => (
+              <div class="irow meal-today" classList={{ done: p.meal.cooked }}>
+                <Show when={p.meal.kind === 'cook'} fallback={<span class="check-space" />}>
+                  <span
+                    class="check round"
+                    classList={{ on: p.meal.cooked }}
+                    title="Cooked: takes its ingredients out of what's at home"
+                    onClick={() => toggleCooked(p.meal.date, p.meal.slot)}
+                  />
+                </Show>
+                <button class="meal-open" onClick={() => setDetails({ kind: 'meal', date: p.meal.date, slot: p.meal.slot })}>
+                  <span class="muted">{SLOT_LABEL[p.meal.slot]}</span>
+                  <span class="title">{p.title}</span>
+                </button>
+              </div>
+            )}
+          </For>
         </Show>
         <Show when={toBuy()}>
           <button class="link-row shop-link" onClick={() => setScreen('shop')} title="Shopping list (5)">

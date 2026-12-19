@@ -6,7 +6,7 @@ import { today } from '../core/clock'
 import { local } from '../core/local'
 import type { Scope } from '../domain/agenda-ops'
 
-export type Screen = 'today' | 'todo' | 'agenda' | 'habits' | 'shop' | 'meals' | 'recipes' | 'settings'
+export type Screen = 'today' | 'todo' | 'agenda' | 'habits' | 'shop' | 'meals' | 'recipes' | 'home' | 'settings'
 export const SCREENS: { id: Screen; key: string; label: string }[] = [
   { id: 'today', key: '1', label: 'Today' },
   { id: 'todo', key: '2', label: 'Todo' },
@@ -15,6 +15,7 @@ export const SCREENS: { id: Screen; key: string; label: string }[] = [
   { id: 'shop', key: '5', label: 'Shop' },
   { id: 'meals', key: '6', label: 'Meals' },
   { id: 'recipes', key: '7', label: 'Recipes' },
+  { id: 'home', key: '8', label: 'At home' },
 ]
 
 export const [screen, setScreenRaw] = local<Screen>('screen', 'today')

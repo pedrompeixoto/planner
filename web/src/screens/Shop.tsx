@@ -2,20 +2,20 @@ import {
   checkOut,
   clearCart,
   describeShopInput,
-  ownQuantity,
-  hasNeeds,
+  haveAtHome,
   parseShopInput,
   removeFromShopList,
   renameShopItem,
+  rowQuantity,
+  setPack,
+  setRowQuantity,
   shopAisles,
-  setOwnQuantity,
   shopItemId,
-  shopQuantity,
-  shopView,
   suggestShopItems,
   toggleCart,
   uncheckAll,
   type ShopItem,
+  type ShopRow,
 } from '@planner/shared'
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { store } from '../core/app'
@@ -23,19 +23,20 @@ import { useCommands } from '../ui/commands'
 import { InlineEdit } from '../ui/InlineEdit'
 import { useScreenKeys, type ListApi } from '../ui/list'
 import { RowMenu, type MenuItem } from '../ui/RowMenu'
+import { ingredientIds, shopList } from '../ui/meal-actions'
 import { addShopText } from '../ui/shop-actions'
-import { askText, editor, flash, setEditor, setQuickPreview } from '../ui/state'
+import { askConfirm, askText, editor, flash, setEditor, setQuickPreview } from '../ui/state'
 
 const ADD_KEY = 'shop:new'
 
 export function Shop() {
   const all = () => store.map('shopItem').values()
-  const view = createMemo(() => shopView(all()))
+  const view = createMemo(shopList)
   /** cursor order: to buy (aisle by aisle), then the cart */
   const rows = createMemo(() => [...view().aisles.flatMap((a) => a.items), ...view().cart])
   const [cursorId, setCursorId] = createSignal<string | null>(null)
   const cursor = createMemo(() => Math.max(0, rows().findIndex((r) => r.id === cursorId())))
-  const cur = (): ShopItem | undefined => rows()[cursor()]
+  const cur = (): ShopRow | undefined => rows()[cursor()]
   const [flashId, setFlashId] = createSignal<string | null>(null)
   let flashTimer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => clearTimeout(flashTimer))
@@ -89,36 +90,66 @@ export function Shop() {
     const rs = rows()
     if (rs.length) setCursorId(rs[Math.min(i, rs.length - 1)]!.id)
   }
-  const toggle = (it: ShopItem) => {
-    const i = rows().findIndex((r) => r.id === it.id)
-    write([toggleCart(it, Date.now())], it.inCart ? 'back on the list' : 'in the cart')
+  const toggle = (r: ShopRow) => {
+    const i = rows().findIndex((x) => x.id === r.id)
+    write([toggleCart(r.item, Date.now(), r.amount)], r.item.inCart ? 'back on the list' : 'in the cart')
     keepCursorAt(i)
   }
-  const remove = (it: ShopItem) => {
-    write([removeFromShopList(it)], 'remove from list')
-    flash(`Removed ${it.title} (u to undo)`)
+  /** What the planned meals miss would come straight back, so it's only taken off if it's at home already. */
+  async function remove(rs: ShopRow[]) {
+    if (!rs.length) return
+    const i = cursor()
+    const planned = rs.filter((r) => r.missing !== null)
+    let have = false
+    if (planned.length) {
+      const one = planned[0]!
+      const what = planned.length === 1 ? `${one.title}${one.missing ? ` (${one.missing})` : ''}` : `${planned.length} things`
+      have = await askConfirm(`The planned meals need ${what}. Have it at home already?`)
+      if (!have && planned.length === rs.length) return
+    }
+    write(
+      rs.flatMap((r) => (r.missing === null ? [removeFromShopList(r.item)] : have ? [haveAtHome(r)] : [])),
+      'remove from list',
+    )
+    keepCursorAt(i)
+    flash(
+      planned.length === 1 && rs.length === 1
+        ? `${planned[0]!.title}: at home (u to undo)`
+        : `Removed ${rs.length === 1 ? rs[0]!.title : `${have ? rs.length : rs.length - planned.length} items`} (u to undo)`,
+    )
   }
-  const forget = (it: ShopItem) => {
-    write([{ ...it, deleted: true }], 'forget item')
-    flash(`Forgot ${it.title}: no more suggestions for it (u to undo)`)
+  const forget = (r: ShopRow) => {
+    if (r.missing !== null) return flash(`The planned meals need ${r.title}`, true)
+    write([{ ...r.item, deleted: true }], 'forget item')
+    flash(`Forgot ${r.title}: no more suggestions for it (u to undo)`)
   }
-  const bought = (it: ShopItem) => write([checkOut(it)], 'bought')
-  async function setField(it: ShopItem, field: 'quantity' | 'aisle' | 'note') {
-    const label = { quantity: hasNeeds(it) ? 'Quantity, on top of the planned meals:' : 'Quantity:', aisle: `Aisle (${shopAisles(all()).join(', ') || 'e.g. Dairy'}):`, note: 'Note:' }[field]
-    const value = (i: ShopItem) => (field === 'quantity' ? ownQuantity(i) : i[field])
-    const v = await askText(label, value(it))
-    if (v === null) return
-    const x = store.peek('shopItem', it.id)
-    if (x && v.trim() !== value(x)) write([field === 'quantity' ? setOwnQuantity(x, v.trim()) : { ...x, [field]: v.trim() }], field)
+  const bought = (r: ShopRow) => write([checkOut(r.item, ingredientIds())], 'bought')
+  async function setField(r: ShopRow, field: 'quantity' | 'aisle' | 'note' | 'pack') {
+    const label = {
+      quantity: r.item.inCart ? 'Buying:' : r.missing !== null ? 'Quantity, on top of the planned meals:' : 'Quantity:',
+      aisle: `Aisle (${shopAisles(all()).join(', ') || 'e.g. Dairy'}):`,
+      note: 'Note:',
+      pack: 'Sold in packs of (e.g. 1 kg, or 6):',
+    }[field]
+    const was = field === 'quantity' ? rowQuantity(r) : (r.item[field] ?? '')
+    const v = await askText(label, was)
+    if (v === null || v.trim() === was) return
+    const x = rows().find((y) => y.id === r.id)
+    if (!x) return
+    write(
+      [field === 'quantity' ? setRowQuantity(x, v, Date.now()) : field === 'pack' ? setPack(x.item, v) : { ...x.item, [field]: v.trim() }],
+      field,
+    )
   }
-  function rename(it: ShopItem, title: string) {
-    const drafts = renameShopItem(it, title, store.peek('shopItem', shopItemId(title)))
+  function rename(r: ShopRow, title: string) {
+    if (r.missing !== null && shopItemId(title) !== r.id) return flash(`${r.title} is in a recipe: rename it there`, true)
+    const drafts = renameShopItem(r.item, title, store.peek('shopItem', shopItemId(title)))
     if (!drafts.length) return
     write(drafts, 'rename')
     setCursorId(drafts[0]!.id)
   }
   const clear = () => {
-    const d = clearCart(all())
+    const d = clearCart(all(), ingredientIds())
     if (!d.length) return flash('The cart is empty')
     write(d, 'clear cart')
     flash(`Cleared ${d.length} from the cart (u to undo)`)
@@ -137,7 +168,7 @@ export function Shop() {
       const rs = rows().slice(cursor(), cursor() + count)
       if (!rs.length) return
       const i = cursor()
-      write(rs.map((r) => toggleCart(r, Date.now())), 'cart')
+      write(rs.map((r) => toggleCart(r.item, Date.now(), r.amount)), 'cart')
       keepCursorAt(i)
     },
     openBelow: openAdd,
@@ -148,18 +179,12 @@ export function Shop() {
       setEditor({ key: it.id, text: it.title, caret, save: (t) => rename(it, t) })
     },
     details: () => cur() && void setField(cur()!, 'note'),
-    remove: (count) => {
-      const rs = rows().slice(cursor(), cursor() + count)
-      if (!rs.length) return
-      const i = cursor()
-      write(rs.map(removeFromShopList), 'remove from list')
-      keepCursorAt(i)
-      flash(`Removed ${rs.length === 1 ? rs[0]!.title : `${rs.length} items`} (u to undo)`)
-    },
+    remove: (count) => void remove(rows().slice(cursor(), cursor() + count)),
   }
   useScreenKeys('shop', api, [
     { keys: '#', desc: 'Set aisle', group: 'Shop', run: () => cur() && void setField(cur()!, 'aisle') },
     { keys: 'q', desc: 'Set quantity', group: 'Shop', run: () => cur() && void setField(cur()!, 'quantity') },
+    { keys: 'p', desc: 'Set pack size', group: 'Shop', run: () => cur() && void setField(cur()!, 'pack') },
     { keys: 'C', desc: 'Clear the cart (bought)', group: 'Shop', run: clear },
   ])
   useCommands({
@@ -167,25 +192,26 @@ export function Shop() {
     uncheck: uncheck,
   })
 
-  const menu = (it: ShopItem): MenuItem[] => [
-    { label: it.inCart ? 'Back on the list' : 'In the cart', hint: 'x', run: () => toggle(it) },
+  const menu = (it: ShopRow): MenuItem[] => [
+    { label: it.item.inCart ? 'Back on the list' : 'In the cart', hint: 'x', run: () => toggle(it) },
     { label: 'Quantity…', hint: 'q', run: () => void setField(it, 'quantity') },
     { label: 'Aisle…', hint: '#', run: () => void setField(it, 'aisle') },
     { label: 'Note…', hint: '⏎', run: () => void setField(it, 'note') },
-    ...(it.inCart ? [{ label: 'Bought', run: () => bought(it) }] : []),
-    { label: 'Remove from list', hint: 'dd', run: () => remove(it) },
+    { label: 'Pack size…', hint: 'p', run: () => void setField(it, 'pack') },
+    ...(it.item.inCart ? [{ label: 'Bought', run: () => bought(it) }] : []),
+    { label: it.missing === null ? 'Remove from list' : 'Have it at home', hint: 'dd', run: () => void remove([it]) },
     { label: 'Forget item', hint: ':forget', danger: true, run: () => forget(it) },
   ]
 
-  const Row = (p: { it: ShopItem }) => (
+  const Row = (p: { it: ShopRow }) => (
     <div
       class="irow srow"
-      classList={{ cursor: cur()?.id === p.it.id, done: p.it.inCart, flash: flashId() === p.it.id }}
+      classList={{ cursor: cur()?.id === p.it.id, done: p.it.item.inCart, flash: flashId() === p.it.id }}
       onClick={() => setCursorId(p.it.id)}
     >
       <span
         class="check round"
-        classList={{ on: p.it.inCart }}
+        classList={{ on: p.it.item.inCart }}
         onClick={(e) => {
           e.stopPropagation()
           toggle(p.it)
@@ -194,10 +220,15 @@ export function Shop() {
       <Show when={editor()?.key === p.it.id} fallback={<span class="title">{p.it.title}</span>}>
         <InlineEdit editor={editor()!} />
       </Show>
-      <Show when={p.it.note}>
-        <span class="shop-note">{p.it.note}</span>
+      <Show when={p.it.item.note}>
+        <span class="shop-note">{p.it.item.note}</span>
       </Show>
-      <span class="shop-qty">{shopQuantity(p.it)}</span>
+      <span class="shop-qty">
+        <Show when={!p.it.item.inCart && p.it.missing && p.it.missing !== p.it.amount}>
+          <span class="shop-need">need {p.it.missing}</span>
+        </Show>
+        {p.it.amount}
+      </span>
       <RowMenu items={menu(p.it)} onOpen={() => setCursorId(p.it.id)} />
     </div>
   )
