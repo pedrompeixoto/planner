@@ -1,19 +1,22 @@
-import { formatLongDate } from './format'
-import { createMemo, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { store, sync } from '../core/app'
-import { today } from '../core/clock'
 import { keymap, tokenOf, type Binding } from '../keys/keymap'
 import { Agenda } from '../screens/Agenda'
 import { Habits } from '../screens/Habits'
 import { Settings } from '../screens/Settings'
+import { Shop } from '../screens/Shop'
 import { Today } from '../screens/Today'
 import { Todo } from '../screens/Todo'
 import { CommandLine } from './CommandLine'
+import { clearStaleCart } from './shop-actions'
+import { today } from '../core/clock'
 import { runCommand } from './commands'
 import { Details } from './Details'
 import { currentList, findIn } from './list'
 import { Overlays } from './Overlays'
 import {
+  quickPreview,
+  answerConfirm,
   cheatsheet,
   details,
   editor,
@@ -79,6 +82,7 @@ function isTyping(t: EventTarget | null) {
 export function App() {
   onMount(() => {
     const pop = keymap.push({ id: 'global', bindings: globalBindings })
+    createEffect(on(today, clearStaleCart))
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTyping(e.target) || e.isComposing) return
       const t = tokenOf(e)
@@ -108,6 +112,9 @@ export function App() {
           <Match when={screen() === 'habits'}>
             <Habits />
           </Match>
+          <Match when={screen() === 'shop'}>
+            <Shop />
+          </Match>
           <Match when={screen() === 'settings'}>
             <Settings />
           </Match>
@@ -134,7 +141,6 @@ function Nav() {
         </For>
       </div>
       <div class="nav-right">
-        <span class="nav-date">{formatLongDate(today())}</span>
         <button
           classList={{ tab: true, active: screen() === 'settings' }}
           title="Settings (:settings)"
@@ -147,18 +153,41 @@ function Nav() {
   )
 }
 
+/** Changes still waiting to be sent after this long are worth mentioning; shorter is normal debounce. */
+const PENDING_SHOWN_AFTER_MS = 30_000
+
 function StatusLine() {
+  // the sync indicator stays a dim dot while all is well; words only when something needs attention
+  const [now, setNow] = createSignal(Date.now())
+  const [online, setOnline] = createSignal(navigator.onLine)
+  const [pendingSince, setPendingSince] = createSignal(0)
+  onMount(() => {
+    const tick = setInterval(() => setNow(Date.now()), 10_000)
+    const on = () => setOnline(navigator.onLine)
+    window.addEventListener('online', on)
+    window.addEventListener('offline', on)
+    onCleanup(() => {
+      clearInterval(tick)
+      window.removeEventListener('online', on)
+      window.removeEventListener('offline', on)
+    })
+  })
+  createEffect(() => {
+    if (!store.pendingCount) setPendingSince(0)
+    else if (!pendingSince()) setPendingSince(Date.now())
+  })
+  const ago = (t: number) => {
+    const min = Math.round((now() - t) / 60_000)
+    return min < 1 ? 'just now' : min < 60 ? `${min} min ago` : `${Math.round(min / 60)} h ago`
+  }
   const syncLabel = createMemo(() => {
-    switch (sync.status()) {
-      case 'off':
-        return { cls: 'off', text: 'local only' }
-      case 'syncing':
-        return { cls: 'busy', text: 'syncing' }
-      case 'error':
-        return { cls: 'err', text: 'sync error' }
-      default:
-        return { cls: 'ok', text: store.pendingCount ? 'pending' : 'synced' }
-    }
+    const st = sync.status()
+    if (st === 'off') return null
+    if (st === 'error') return { cls: 'err', text: 'sync error', tip: sync.error() || 'Sync failed' }
+    if (!online()) return { cls: 'off', text: store.pendingCount ? `offline · ${store.pendingCount} pending` : 'offline', tip: 'Changes are kept here and sent when back online' }
+    if (pendingSince() && now() - pendingSince() > PENDING_SHOWN_AFTER_MS)
+      return { cls: 'off', text: `${store.pendingCount} pending`, tip: 'Waiting to sync' }
+    return { cls: 'quiet', text: '', tip: sync.lastSyncAt() ? `Synced ${ago(sync.lastSyncAt())}` : 'Sync on' }
   })
   return (
     <footer class="status">
@@ -170,11 +199,30 @@ function StatusLine() {
             <span class="pending-keys">{keymap.pending()}</span>
             <Show
               when={confirmAsk()}
-              fallback={<span class={'status-msg' + (message()?.error ? ' err' : '')}>{message()?.text ?? ''}</span>}
+              fallback={
+                <Show
+                  when={editor() && quickPreview()}
+                  fallback={<span class={'status-msg' + (message()?.error ? ' err' : '')}>{message()?.text ?? ''}</span>}
+                >
+                  {(p) => (
+                    <span class="status-msg preview">
+                      {p().parts.join(' · ')}
+                      <For each={p().problems}>{(x) => <span class="err"> · {x}</span>}</For>
+                    </span>
+                  )}
+                </Show>
+              }
             >
               {(c) => (
                 <span class="status-msg confirm">
-                  {c().text} <kbd>y</kbd>/<kbd>n</kbd>
+                  {c().text}{' '}
+                  <button class="kbd-btn danger" onPointerDown={(e) => e.stopPropagation()} onClick={() => answerConfirm(true)}>
+                    y
+                  </button>
+                  /
+                  <button class="kbd-btn" onPointerDown={(e) => e.stopPropagation()} onClick={() => answerConfirm(false)}>
+                    n
+                  </button>
                 </span>
               )}
             </Show>
@@ -187,9 +235,13 @@ function StatusLine() {
         <Show when={!editor() && !line() && !cheatsheet()}>
           <span class="hint">? keys</span>
         </Show>
-        <span class={'sync sync-' + syncLabel().cls} title={sync.error() || undefined}>
-          ● {syncLabel().text}
-        </span>
+        <Show when={syncLabel()}>
+          {(s) => (
+            <button class={'sync sync-' + s().cls} title={s().tip} onClick={() => setScreen('settings')}>
+              ●{s().text ? ' ' + s().text : ''}
+            </button>
+          )}
+        </Show>
       </span>
     </footer>
   )

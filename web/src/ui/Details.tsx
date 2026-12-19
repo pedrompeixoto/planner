@@ -4,7 +4,8 @@ import { occurrenceInstance, singleInstance, type Instance } from '@planner/shar
 import { createSignal, onMount, Show } from 'solid-js'
 import { store } from '../core/app'
 import { data } from '../core/derived'
-import { formatRepeat, formatReminder, parseReminder, parseTimeRange } from '../domain/quickadd'
+import { describeRepeat, formatRepeat, formatReminder, parseReminder, parseRepeat, parseTimeRange } from '../domain/quickadd'
+import { formatLongDate } from './format'
 import { editInst, repeatCommand } from './agenda-actions'
 import { flash, setDetails, type DetailsTarget } from './state'
 import { setting } from '../core/settings'
@@ -174,10 +175,15 @@ function AgendaDetails(props: { key: string }) {
         <label>
           Date
           <input value={date()} onInput={(e) => setDate(e.currentTarget.value)} placeholder="YYYY-MM-DD" />
+          <Hint ok={isLocalDate(date())} text={isLocalDate(date()) ? formatLongDate(date()) : 'Not a date (YYYY-MM-DD)'} />
         </label>
         <label>
           Time
           <input value={time()} onInput={(e) => setTime(e.currentTarget.value)} placeholder="14:00-15:00 (empty = day task)" />
+          {(() => {
+            const r = () => (time().trim() ? parseTimeRange(time().trim(), true) : null)
+            return <Hint ok={!time().trim() || !!r()} text={!time().trim() ? 'Day task' : r() ? `${r()![0]}–${r()![1]}` : 'Not a time'} />
+          })()}
         </label>
       </div>
       <label>
@@ -188,10 +194,26 @@ function AgendaDetails(props: { key: string }) {
         <label>
           Reminder
           <input value={rem()} onInput={(e) => setRem(e.currentTarget.value)} placeholder="-15, 0 or 9:30" />
+          {(() => {
+            const r = () => (rem().trim() ? parseReminder(rem().trim()) : null)
+            const text = () => {
+              const x = r()
+              if (!rem().trim()) return 'No reminder'
+              if (!x) return 'Not a reminder'
+              if (x.atTime) return `At ${x.atTime}`
+              return x.offsetMinutes === 0 ? 'At start' : `${x.offsetMinutes} min before`
+            }
+            return <Hint ok={!rem().trim() || !!r()} text={text()} />
+          })()}
         </label>
         <label>
           Repeat
           <input value={repeat()} onInput={(e) => setRepeat(e.currentTarget.value)} placeholder="daily, mon,wed, 2w thu, monthly" />
+          {(() => {
+            const v = () => repeat().trim()
+            const r = () => (v() && v() !== 'none' ? parseRepeat(v(), inst.date) : null)
+            return <Hint ok={!v() || v() === 'none' || !!r()} text={!v() || v() === 'none' ? "Doesn't repeat" : r() ? describeRepeat(r()!) : 'Not a repeat'} />
+          })()}
         </label>
       </div>
       <Show when={!inst.start}>
@@ -201,5 +223,14 @@ function AgendaDetails(props: { key: string }) {
         </label>
       </Show>
     </div>
+  )
+}
+
+/** What a field will mean once saved, under it; red when it can't be read. */
+function Hint(props: { ok: boolean; text: string }) {
+  return (
+    <small class="field-hint" classList={{ err: !props.ok }}>
+      {props.text}
+    </small>
   )
 }

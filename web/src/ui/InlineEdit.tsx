@@ -1,7 +1,7 @@
 import { onMount } from 'solid-js'
 import { setEditor, type Editor } from './state'
 
-/** Insert mode: Enter or Esc saves, Ctrl-c cancels, blur saves. */
+/** Insert mode: Enter or Esc saves, Ctrl-c cancels, blur saves. With `again`, Enter saves and stays open. */
 export function InlineEdit(props: { editor: Editor; class?: string }) {
   let input!: HTMLInputElement
   let closed = false
@@ -30,7 +30,20 @@ export function InlineEdit(props: { editor: Editor; class?: string }) {
       onInput={(e) => props.editor.onInput?.(e.currentTarget.value)}
       onKeyDown={(e) => {
         e.stopPropagation()
-        if (e.key === 'Enter' || e.key === 'Escape') {
+        const ed = props.editor
+        if (e.key === 'Enter' && ed.again && input.value.trim()) {
+          e.preventDefault()
+          ed.save(input.value)
+          input.value = ''
+          ed.onInput?.('')
+        } else if (e.key === 'Tab' && ed.complete) {
+          const v = ed.complete(input.value)
+          e.preventDefault()
+          if (v !== null) {
+            input.value = v
+            ed.onInput?.(v)
+          }
+        } else if (e.key === 'Enter' || e.key === 'Escape') {
           e.preventDefault()
           close(true)
         } else if (e.key === 'c' && e.ctrlKey) {

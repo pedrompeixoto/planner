@@ -17,6 +17,7 @@ import app.planner.core.Rec
 import app.planner.core.Reminder
 import app.planner.core.Scope
 import app.planner.core.SortKey
+import app.planner.core.Shop
 import app.planner.core.Habit
 import app.planner.core.Task
 import app.planner.core.uuidv7
@@ -26,7 +27,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-enum class Screen(val label: String) { TODAY("Today"), TODO("Todo"), AGENDA("Agenda"), HABITS("Habits"), SETTINGS("Settings") }
+enum class Screen(val label: String) { TODAY("Today"), TODO("Todo"), AGENDA("Agenda"), HABITS("Habits"), SHOP("Shop"), SETTINGS("Settings") }
 
 /** UI-level state and actions shared by the screens. */
 class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) {
@@ -49,6 +50,10 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
         searching = false
         query = ""
     }
+    /** the quick-add field is open above the dock (opened with +, a tap on a slot, "tap to add") */
+    var addOpen by mutableStateOf(false)
+    /** the dock slid away while scrolling down */
+    var dockHidden by mutableStateOf(false)
     var today by mutableStateOf(Dates.today())
     var agendaDate by mutableStateOf(Dates.today())
     var scopeAsk by mutableStateOf<CompletableDeferred<Scope?>?>(null)
@@ -86,6 +91,23 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
                 sortKey = SortKey.between(last, null), createdAt = repo.now())),
             "added habit",
         )
+    }
+
+    /** Puts typed text on the shopping list ("2 milk #dairy"); a known item comes back as it was. */
+    fun addShop(text: String) {
+        val p = Shop.parse(text)
+        if (p.title.isEmpty()) return
+        val r = Shop.add(text, repo.state.value.shopItems[Shop.id(p.title)], repo.now())
+        r.draft?.let { repo.commit(listOf(it), if (r.already) "quantity" else "added to the list") }
+        if (r.already) message(if (r.draft != null) "${p.title} was already on the list: updated" else "${p.title} is already on the list")
+        highlight = r.id
+    }
+
+    /** The cart empties itself at the end of the day: what was ticked before today counts as bought. */
+    fun clearStaleCart() {
+        val start = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val d = Shop.staleCart(repo.state.value.shopItems.values, start)
+        if (d.isNotEmpty()) repo.commit(d, "cart cleared")
     }
 
     /** Tap on an empty slot: a 1 h entry from that half hour, title still to type. */

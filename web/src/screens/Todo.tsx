@@ -8,9 +8,12 @@ import type { Draft } from '../core/store'
 import { buildTree, indent, move, newPlacement, outdent, subtree, type Placement, type Row } from '../domain/tree'
 import { startTodoDrag } from '../ui/drag-todo'
 import { InlineEdit } from '../ui/InlineEdit'
+import { AddRow, RowMenu } from '../ui/RowMenu'
 import { useScreenKeys, type ListApi } from '../ui/list'
 import { deleteTasksText } from '../ui/delete-text'
-import { askConfirm, askText, editor, flash, folded, setDetails, setEditor, setFoldedRaw, showArchive } from '../ui/state'
+import { askConfirm, askText, editor, flash, folded, setAgendaDate, setDetails, setEditor, setFoldedRaw, setScreen, setShowArchive, showArchive } from '../ui/state'
+import { scheduledLabel } from '../ui/format'
+import { NotesIcon } from '../ui/NotesIcon'
 
 export const ROW_H = 30
 const OVERSCAN = 10
@@ -40,6 +43,18 @@ export function Todo() {
     }),
   )
   const rows = () => tree().rows
+  /** done before today: hidden unless "Show older completed" */
+  const olderDone = createMemo(() => data.tasks().filter((t) => t.done && (t.completedAt ?? 0) < dayStartMs()).length)
+  /** todo id → where it's scheduled in the agenda (the earliest open entry linked to it) */
+  const scheduled = createMemo(() => {
+    const m = new Map<string, { date: string; rollover: boolean }>()
+    for (const a of data.agenda()) {
+      if (!a.taskId || a.deleted || a.done || a.repeat) continue
+      const prev = m.get(a.taskId)
+      if (!prev || a.date < prev.date) m.set(a.taskId, { date: a.date, rollover: a.rollover })
+    }
+    return m
+  })
 
   // the cursor follows a task id, so it stays put when rows above change
   const [cursorId, setCursorId] = createSignal<string | null>(null)
@@ -303,11 +318,15 @@ export function Todo() {
         <h1>Todo</h1>
         <span class="muted">
           {rows().filter((r) => !r.task.done).length} open
-          {showArchive() ? ' · showing completed (:archive)' : ''}
         </span>
+        <Show when={olderDone()}>
+          <button class="head-link" title=":archive" onClick={() => setShowArchive(!showArchive())}>
+            {showArchive() ? 'Hide older completed' : `Show older completed (${olderDone()})`}
+          </button>
+        </Show>
       </header>
       <div class="vlist" ref={scroller} onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}>
-        <div class="vlist-inner" style={{ height: `${display().length * ROW_H}px` }}>
+        <div class="vlist-inner" style={{ height: `${(display().length + 1) * ROW_H}px` }}>
           <Index each={slice()}>
             {(entry) => {
               const item = () => entry().item
@@ -352,7 +371,11 @@ export function Todo() {
                             toggleFold()
                           }}
                         >
-                          {r().childCount > 0 ? (r().folded ? '▸' : '▾') : ''}
+                          <Show when={r().childCount > 0}>
+                            <svg width="12" height="12" viewBox="0 0 12 12" classList={{ folded: r().folded }} aria-label={r().folded ? 'Unfold' : 'Fold'}>
+                              <path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                          </Show>
                         </span>
                         <span
                           class="check"
@@ -367,17 +390,45 @@ export function Todo() {
                           <InlineEdit editor={editor()!} />
                         </Show>
                         <For each={r().task.tags}>{(tag) => <span class="tag">#{tag}</span>}</For>
+                        <Show when={scheduled().get(r().task.id)}>
+                          {(s) => {
+                            const l = () => scheduledLabel(s().date, s().rollover, today(), addDays(today(), 1))
+                            return (
+                              <button
+                                class="sched-chip"
+                                classList={{ overdue: l().overdue }}
+                                title="Scheduled in the agenda — open that day"
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setAgendaDate(s().date < today() ? today() : s().date)
+                                  setScreen('agenda')
+                                }}
+                              >
+                                {l().text}
+                              </button>
+                            )
+                          }}
+                        </Show>
                         <Show when={r().task.notes}>
-                          <span class="has-notes" title="Has notes">≡</span>
+                          <NotesIcon />
                         </Show>
                         <Show when={r().childCount > 0}>
                           <span class="progress">
-                            <span class="bar">
+                            <span class="bar" classList={{ full: r().doneCount === r().childCount }}>
                               <span style={{ width: `${(100 * r().doneCount) / r().childCount}%` }} />
                             </span>
                             {r().doneCount}/{r().childCount}
                           </span>
                         </Show>
+                        <RowMenu
+                          onOpen={() => setCursor(entry().index)}
+                          items={[
+                            { label: 'Details', hint: 'Enter', run: () => setDetails({ kind: 'task', id: r().task.id }) },
+                            { label: 'Schedule…', hint: 's', run: () => void schedule() },
+                            { label: 'Delete', hint: 'dd', danger: true, run: () => remove(1) },
+                          ]}
+                        />
                       </>
                     )}
                   </Show>
@@ -385,6 +436,15 @@ export function Todo() {
               )
             }}
           </Index>
+          {/* after the rows, so .trow:nth-child(n) still counts rows */}
+          <Show when={!draft()}>
+            <AddRow
+              label="Add task"
+              hint="o"
+              style={{ position: 'absolute', left: 0, right: 0, top: `${display().length * ROW_H}px` }}
+              onAdd={() => startDraft(rows().length, 0, newPlacement(tree(), null, true, false))}
+            />
+          </Show>
         </div>
         <Show when={rows().length === 0 && !draft()}>
           <div class="empty">

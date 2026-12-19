@@ -1,7 +1,6 @@
 import {
   addDays,
   countInPeriod,
-  habitLogId,
   keyBetween,
   startOfWeek,
   streak,
@@ -17,7 +16,10 @@ import { InlineEdit } from '../ui/InlineEdit'
 import { useScreenKeys, type ListApi } from '../ui/list'
 import { setting } from '../core/settings'
 import { deleteHabitText } from '../ui/delete-text'
-import { askConfirm, editor, flash, setEditor } from '../ui/state'
+import { askConfirm, editor, flash, setEditor, setLine, setShowArchivedHabits, showArchivedHabits } from '../ui/state'
+import { runCommand } from '../ui/commands'
+import { AddRow } from '../ui/RowMenu'
+import { toggleHabitLog } from '../ui/habit-actions'
 
 export function Habits() {
   const [day, setDay] = createSignal(today())
@@ -26,23 +28,12 @@ export function Habits() {
     return Array.from({ length: 7 }, (_, k) => addDays(mon, k))
   })
   const habits = () => data.habits()
+  const archived = createMemo(() => store.live('habit').filter((h) => h.archived))
   const [cursorId, setCursorId] = createSignal<string | null>(null)
   const cursor = createMemo(() => Math.max(0, habits().findIndex((h) => h.id === cursorId())))
   const cur = (): Habit | undefined => habits()[cursor()]
 
-  function toggleLog(h: Habit, date: string) {
-    if (date > today()) return flash("Can't log the future")
-    const id = habitLogId(h.id, date)
-    const existing = store.peek('habitLog', id)
-    store.commit(
-      [
-        existing
-          ? { ...existing, deleted: !existing.deleted }
-          : { type: 'habitLog', id, deleted: false, habitId: h.id, date, note: '' },
-      ],
-      'log',
-    )
-  }
+  const toggleLog = (h: Habit, date: string) => toggleHabitLog(h.id, date)
 
   function move(by: number) {
     const hs = habits()
@@ -124,9 +115,7 @@ export function Habits() {
     <div class="habits">
       <header class="screen-head">
         <h1>Habits</h1>
-        <span class="muted">
-          Week of {formatShortDate(week()[0]!)} · <kbd>x</kbd> logs the selected day · <code>:habit Gym 3/w</code>
-        </span>
+        <span class="muted">Week of {formatShortDate(week()[0]!)}</span>
       </header>
       <div class="habit-grid" style={{ '--cols': 7 }}>
         <div class="hg-head">
@@ -140,9 +129,16 @@ export function Habits() {
             )}
           </Index>
           <span>Progress</span>
-          <span>Streak</span>
         </div>
-        <For each={habits()} fallback={<div class="empty">No habits yet. Type <code>:habit Gym 3/w</code> to add one.</div>}>
+        <For
+          each={habits()}
+          fallback={
+            <div class="empty">
+              No habits yet. Type <code>:habit Gym 3/w</code> or <code>:habit Read 10/m</code> to add one; <kbd>x</kbd> logs the
+              selected day.
+            </div>
+          }
+        >
           {(h, k) => {
             const dates = () => data.habitDates().get(h.id) ?? new Set<string>()
             const n = () => countInPeriod(h.period, dates(), day())
@@ -179,20 +175,52 @@ export function Habits() {
                     when={editor()?.key === h.id + ':target'}
                     fallback={
                       <>
-                        <span class="dots">{dots(n(), h.target)}</span> {n()}/{h.target}
-                        {h.period === 'month' ? ' this month' : ''}
+                        <Show when={h.target <= 10}>
+                          <span class="dots">{dots(n(), h.target)}</span>{' '}
+                        </Show>
+                        {n()}/{h.target} this {h.period}
+                        <Show when={streak(h, dates(), today()) > 1}>
+                          <span class="streak" title={`Target met ${streak(h, dates(), today())} ${h.period}s in a row`}>
+                            {' '}↑{streak(h, dates(), today())}
+                          </span>
+                        </Show>
                       </>
                     }
                   >
                     <InlineEdit editor={editor()!} />
                   </Show>
                 </span>
-                <span class="streak-cell">{streak(h, dates(), today()) || ''}</span>
               </div>
             )
           }}
         </For>
+        <AddRow label="New habit" hint=":habit" onAdd={newHabit} />
+        <Show when={archived().length}>
+          <button class="fold-row" onClick={() => setShowArchivedHabits(!showArchivedHabits())}>
+            {showArchivedHabits() ? 'Hide archived' : `Show archived (${archived().length})`}
+          </button>
+          <Show when={showArchivedHabits()}>
+            <For each={archived()}>
+              {(h) => (
+                <div class="hg-row archived">
+                  <span class="title">{h.title}</span>
+                  <span class="muted small">
+                    {h.target}/{h.period}
+                  </span>
+                  <button class="head-link" onClick={() => store.commit([{ ...h, archived: false }], 'unarchived')}>
+                    Unarchive
+                  </button>
+                </div>
+              )}
+            </For>
+          </Show>
+        </Show>
       </div>
     </div>
   )
+}
+
+/** Opens the command line at `:habit ` (e.g. "Gym 3/w"), for the mouse. */
+function newHabit() {
+  setLine({ kind: 'command', label: '', initial: 'habit ', done: (v) => v !== null && runCommand(v) })
 }

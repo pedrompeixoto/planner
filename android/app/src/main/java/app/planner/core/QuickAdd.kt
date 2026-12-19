@@ -160,4 +160,55 @@ object QuickAdd {
         }
         return Parsed(title.joinToString(" "), start, end, rollover, reminder, repeat)
     }
+
+    // ---- live preview while typing (same as web/src/domain/quickadd.ts) ---------------
+
+    private val dayLabels = listOf("", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    private val unitPlural = mapOf("daily" to "days", "weekly" to "weeks", "monthly" to "months", "yearly" to "years")
+
+    private fun minutesText(m: Int) = when {
+        m >= 60 && m % 60 == 0 -> "${m / 60} h"
+        m > 60 -> "${m / 60} h ${m % 60} min"
+        else -> "$m min"
+    }
+
+    /** "every day", "weekdays", "every Mon, Wed", "every 2 weeks on Thu", "monthly until 2027-06-30" */
+    fun describeRepeat(r: Repeat): String {
+        val days = r.weekdays.joinToString(", ") { dayLabels[it] }
+        var s = when {
+            r.freq == "weekly" && r.interval == 1 -> when (r.weekdays) {
+                listOf(1, 2, 3, 4, 5) -> "weekdays"
+                listOf(6, 7) -> "weekends"
+                else -> "every $days"
+            }
+            r.interval == 1 -> mapOf("daily" to "every day", "monthly" to "monthly", "yearly" to "yearly")[r.freq] ?: r.freq
+            else -> "every ${r.interval} ${unitPlural[r.freq]}" + if (r.freq == "weekly" && days.isNotEmpty()) " on $days" else ""
+        }
+        if (r.freq == "monthly" && r.monthMode == "nthWeekday") s += " (same weekday)"
+        if (r.until != null) s += " until ${r.until}" else if (r.count != null) s += " ×${r.count}"
+        return s
+    }
+
+    data class Description(val parts: List<String>, val problems: List<String>)
+
+    /** What the parser understood, in words, for the line above the quick-add field. */
+    fun describe(input: String, date: String): Description {
+        val q = parse(input, date)
+        val parts = ArrayList<String>()
+        if (q.start != null) parts.add("🕘 ${q.start}" + (q.end?.let { "–$it" } ?: ""))
+        q.reminder?.let { r ->
+            parts.add(when {
+                r.atTime != null -> "🔔 at ${r.atTime}"
+                r.offsetMinutes == 0 -> "🔔 at start"
+                else -> "🔔 ${minutesText(r.offsetMinutes!!)} before"
+            })
+        }
+        q.repeat?.let { parts.add("↻ " + describeRepeat(it)) }
+        if (q.rollover == true) parts.add("rolls over")
+        if (q.rollover == false) parts.add("doesn't roll over")
+        val problems = q.title.split(Regex("\\s+")).filter { w ->
+            w.length > 1 && (w[0] == '@' || w[0] == '*' || (w[0] == '!' && Regex("^![a-z]+$").matches(w)))
+        }.map { "can't read '$it'" }
+        return Description(parts, problems)
+    }
 }

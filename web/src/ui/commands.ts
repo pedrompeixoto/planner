@@ -7,7 +7,8 @@ import { setNotifyOn } from '../core/local'
 import { data } from '../core/derived'
 import { setSetting } from '../core/settings'
 import { exportJson, importJson } from './backup'
-import { flash, setAgendaDate, setAgendaWeek, setScreen, setShowArchive, showArchive } from './state'
+import { addShopText } from './shop-actions'
+import { flash, setAgendaDate, setAgendaWeek, setScreen, setShowArchive, setShowArchivedHabits, showArchive, showArchivedHabits } from './state'
 
 type Command = (args: string) => void
 const global = new Map<string, Command>()
@@ -94,6 +95,18 @@ def(['set'], (a) => {
 
 def(['export'], () => exportJson())
 def(['import'], () => importJson())
+def(['buy'], (a) => {
+  const id = addShopText(a)
+  if (!id) return flash('Usage: :buy 2 milk  (#aisle optional)', true)
+  const it = store.peek('shopItem', id)
+  if (it) flash(`On the list: ${it.title}${it.quantity ? ' · ' + it.quantity : ''}`)
+})
+
+def(['archived'], () => {
+  setShowArchivedHabits(!showArchivedHabits())
+  setScreen('habits')
+})
+
 def(['archive'], () => {
   setShowArchive(!showArchive())
   setScreen('todo')

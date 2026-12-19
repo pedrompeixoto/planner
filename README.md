@@ -1,14 +1,14 @@
 # Personal Planner
 
 A fast, local-first planner: long todo list with goals, an hourly agenda with day
-tasks, and recurring habit goals ("gym 3×/week"). Dark mode only (Graphite + Amber). Zero running cost.
+tasks, recurring habit goals ("gym 3×/week") and a shopping list that remembers what you buy. Dark mode only (Graphite + Amber). Zero running cost.
 
 | Part | Stack | Folder |
 |---|---|---|
 | Web | SolidJS + Vite + TypeScript, IndexedDB (Dexie), vim keymaps | `web/` |
 | Android | Kotlin + Jetpack Compose + Room, touch only | `android/` |
 | Sync + web push | Cloudflare Workers + D1 (free tier) | `sync-worker/` |
-| Shared code | Dates, recurrence, day view, reminder times, sort keys (TypeScript; ported to Kotlin in `android/.../core`) | `shared/` |
+| Shared code | Dates, recurrence, day view, reminder times, sort keys, shopping list (TypeScript; ported to Kotlin in `android/.../core`) | `shared/` |
 | Shared spec | Data model, sync protocol, keymap, drag and drop, theme | `spec/` |
 
 ## Screenshots
@@ -48,11 +48,11 @@ All six phases of [PLAN.md](PLAN.md) are implemented and tested.
 
 | Check | Command | Result |
 |---|---|---|
-| Shared logic (TS) | `pnpm --filter @planner/shared test` | 51 tests |
-| Worker (local D1 + Web Push crypto) | `pnpm --filter @planner/sync-worker test` | 15 tests |
-| Web store / keymap / domain | `pnpm --filter @planner/web test` | 41 tests |
-| Web end-to-end (Chromium) | `pnpm --filter @planner/web e2e` / `e2e:sync` | 52 checks / two-device sync |
-| Android core (JVM) | `cd android && ./gradlew :app:testDebugUnitTest` | 22 tests incl. all shared recurrence cases |
+| Shared logic (TS) | `pnpm --filter @planner/shared test` | 91 tests |
+| Worker (local D1 + Web Push crypto) | `pnpm --filter @planner/sync-worker test` | 16 tests |
+| Web store / keymap / domain | `pnpm --filter @planner/web test` | 45 tests |
+| Web end-to-end (Chromium) | `pnpm --filter @planner/web e2e` / `e2e:sync` | 61 checks / two-device sync |
+| Android core (JVM) | `cd android && ./gradlew :app:testDebugUnitTest` | 46 tests incl. all shared recurrence cases |
 
 Measured on the web with 5,000 tasks + 600 agenda items: `j`/`k` ≈ 0.3 ms per key, toggle/reorder
 2–6 ms including layout, boot 52 ms. Android release build on an emulator with software rendering:
@@ -101,6 +101,9 @@ adb reverse tcp:8787 tcp:8787   # then use http://127.0.0.1:8787 as the server U
 2. **Web app** – it's a static site: `pnpm --filter @planner/web build`, then host `web/dist`
    anywhere static (e.g. `npx wrangler pages deploy web/dist`). Push reminders need HTTPS.
 3. **Android** – `./gradlew :app:assembleRelease`; see [android/README.md](android/README.md) for signing.
+   **Updating:** deploy the worker before the apps whenever a release adds a record type (the
+   shopping list did). The worker refuses a sync request containing a type it doesn't know, so a
+   new app on an old worker stops syncing until the worker is updated.
 4. On each device: Settings → server URL (`https://planner-sync.<you>.workers.dev`) + token → Save & sync.
 
 ## Backups

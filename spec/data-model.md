@@ -18,7 +18,7 @@ Week starts on **Monday**. Week/month boundaries use the device's local time zon
 
 ```ts
 interface Envelope {
-  type: 'task' | 'agenda' | 'occurrence' | 'habit' | 'habitLog' | 'reminder' | 'setting'
+  type: 'task' | 'agenda' | 'occurrence' | 'habit' | 'habitLog' | 'reminder' | 'setting' | 'shopItem'
   id: string
   updatedAt: number   // epoch ms, client clock corrected by server offset (see sync-protocol.md)
   deviceId: string    // device that made the last change
@@ -225,6 +225,42 @@ Expanding repeats and computing fire times must give the same answer everywhere:
 
 - `shared/recurrence.ts`: used by the web app **and** the worker (both TypeScript).
 - `android/.../Recurrence.kt`: a port, checked against the same JSON test cases (`spec/recurrence-cases.json`).
+
+## ShopItem — the shopping list
+
+One record per thing you buy, kept after it's bought so it can be suggested next time.
+
+```ts
+interface ShopItem extends Envelope {
+  type: 'shopItem'
+  id: string            // deterministic: `shop:${normalized name}` (lowercase, accents removed, single spaces, ≤120 chars)
+  title: string         // as shown: "Greek yogurt"
+  quantity: string      // free text: "", "2", "500 g"
+  aisle: string         // "" = Other
+  note: string
+  onList: boolean       // false = known item, not to buy now (feeds suggestions)
+  inCart: boolean       // ticked in the store; only meaningful while onList
+  cartedAt: number | null
+  timesBought: number   // +1 each time it leaves the list from the cart
+  addedAt: number       // last time it was put on the list
+  createdAt: number
+}
+```
+
+- **Same name, same record.** Adding "milk" on two devices offline converges on `shop:milk`.
+- **Typing:** `2 milk` (quantity 2), `500g flour` (quantity "500 g"), `batteries #hardware`
+  (aisle Hardware). A known item comes back with its aisle, quantity and note; one already on
+  the list is not duplicated (a typed quantity or aisle updates it).
+- **List view:** to buy grouped by aisle (case-insensitive; alphabetical, "Other" last; oldest
+  added first), then the cart in the order things went in.
+- **Cart:** ticking sets `inCart`. Clearing it (or a new day, for items ticked before today)
+  sets `onList = false, inCart = false, timesBought + 1`. Removing without buying sets
+  `onList = false` only. "Forget" tombstones the record (no more suggestions).
+- **Suggestions:** known items not on the list whose name starts with what's typed, then whose
+  words do; most bought first.
+- **Renaming** changes the id: the item is written under the new id and the old record is
+  tombstoned; renaming onto a known item merges the two (counts added, list state kept).
+- Code: `shared/src/shop.ts`, ported to `android/.../core/Shop.kt` (same test cases).
 
 ## Setting — synced preferences
 

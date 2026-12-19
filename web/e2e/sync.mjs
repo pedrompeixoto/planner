@@ -39,7 +39,7 @@ async function configure(page) {
   await page.fill('input[placeholder^="https://"]', worker)
   await page.fill('input[type=password]', token)
   await page.click('button[type=submit]')
-  await page.waitForFunction(() => document.querySelector('.status .sync')?.textContent?.includes('synced'), null, { timeout: 10000 })
+  await page.waitForFunction(() => document.querySelector('.status .sync')?.title?.startsWith('Synced'), null, { timeout: 10000 })
 }
 
 const syncNow = async (page) => {
@@ -104,6 +104,25 @@ await b.page.waitForTimeout(3500)
 await syncNow(a.page)
 await a.page.waitForTimeout(200)
 check('debounced sync', (await titles(a.page)).includes('Auto synced'), (await titles(a.page)).join('|'))
+
+// shopping list: "milk" added on both devices converges on one item; ticking it in the cart syncs
+const shopRows = (p) => p.$$eval('.srow', (els) => els.map((e) => (e.classList.contains('done') ? '✓' : '') + e.querySelector('.title').textContent))
+for (const [p, text] of [[a.page, '2 milk #dairy'], [b.page, 'milk']]) {
+  await p.keyboard.press('5')
+  await p.keyboard.press('o')
+  await p.keyboard.type(text)
+  await p.keyboard.press('Enter')
+  await p.keyboard.press('Escape')
+}
+await syncNow(a.page)
+await syncNow(b.page)
+await syncNow(a.page)
+const bShop = await eventually(b.page, () => shopRows(b.page), (r) => r.join() === 'Milk')
+check('one Milk on both devices', bShop.join() === 'Milk' && (await shopRows(a.page)).join() === 'Milk', bShop.join())
+await b.page.keyboard.press('x')
+await syncNow(b.page)
+const aShop = await eventually(a.page, () => shopRows(a.page), (r) => r.join() === '✓Milk')
+check('cart syncs', aShop.join() === '✓Milk', aShop.join())
 
 check('no page errors', !a.errors.length && !b.errors.length, [...a.errors, ...b.errors].join(' | '))
 await browser.close()

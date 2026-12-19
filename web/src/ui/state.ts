@@ -6,12 +6,13 @@ import { today } from '../core/clock'
 import { local } from '../core/local'
 import type { Scope } from '../domain/agenda-ops'
 
-export type Screen = 'today' | 'todo' | 'agenda' | 'habits' | 'settings'
+export type Screen = 'today' | 'todo' | 'agenda' | 'habits' | 'shop' | 'settings'
 export const SCREENS: { id: Screen; key: string; label: string }[] = [
   { id: 'today', key: '1', label: 'Today' },
   { id: 'todo', key: '2', label: 'Todo' },
   { id: 'agenda', key: '3', label: 'Agenda' },
   { id: 'habits', key: '4', label: 'Habits' },
+  { id: 'shop', key: '5', label: 'Shop' },
 ]
 
 export const [screen, setScreenRaw] = local<Screen>('screen', 'today')
@@ -41,8 +42,14 @@ export interface Editor {
   cancel?: () => void
   /** every keystroke's text, for live previews */
   onInput?: (text: string) => void
+  /** Enter saves and clears the field for the next one (Esc still saves and closes) */
+  again?: boolean
+  /** Tab: the completed text, or null to leave it */
+  complete?: (text: string) => string | null
 }
 export const [editor, setEditor] = createSignal<Editor | null>(null)
+/** What quick-add understood so far, shown in the status line while typing a new entry. */
+export const [quickPreview, setQuickPreview] = createSignal<{ parts: string[]; problems: string[] } | null>(null)
 
 // ---- command line: commands, search, and prompts ------------------------------
 
@@ -74,6 +81,12 @@ export const [confirmAsk, setConfirmAsk] = createSignal<{ text: string; resolve:
 export function askConfirm(text: string): Promise<boolean> {
   return new Promise((resolve) => setConfirmAsk({ text, resolve }))
 }
+/** Answer the pending y/n question (clicks on the status line's y / n). */
+export function answerConfirm(ok: boolean) {
+  const a = confirmAsk()
+  setConfirmAsk(null)
+  a?.resolve(ok)
+}
 
 // ---- overlays -----------------------------------------------------------------
 
@@ -95,5 +108,6 @@ export const [agendaDate, setAgendaDate] = createSignal<LocalDate>(today())
 export const [agendaWeek, setAgendaWeek] = local<boolean>('agendaWeek', false)
 export const [folded, setFoldedRaw] = local<string[]>('folded', [])
 export const [showArchive, setShowArchive] = createSignal(false)
+export const [showArchivedHabits, setShowArchivedHabits] = createSignal(false)
 
 export const [lastSearch, setLastSearch] = createSignal('')

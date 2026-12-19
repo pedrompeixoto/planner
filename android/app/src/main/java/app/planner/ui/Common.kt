@@ -40,8 +40,8 @@ fun CheckBox(checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifi
             Modifier
                 .size(20.dp)
                 .clip(RoundedCornerShape(5.dp))
-                .background(if (checked) t.accent else t.bg)
-                .border(1.6.dp, if (checked) t.accent else t.muted, RoundedCornerShape(5.dp)),
+                .background(if (checked) t.muted else t.bg)
+                .border(1.6.dp, t.muted, RoundedCornerShape(5.dp)),
             contentAlignment = Alignment.Center,
         ) {
             if (checked) Canvas(Modifier.size(12.dp)) {

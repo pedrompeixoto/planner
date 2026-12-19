@@ -205,4 +205,17 @@ class CodecTest {
         assertEquals("y", merged["title"]!!.jsonPrimitive.content)
         assertEquals("task", merged.jsonObject["type"]!!.jsonPrimitive.content)
     }
+
+    @Test fun shopItemAsTheWebWritesIt() {
+        // the JSON shared/src/shop.ts produces for "2 milk #dairy"
+        val raw = PlannerJson.parseToJsonElement(
+            """{"type":"shopItem","id":"shop:milk","updatedAt":5,"deviceId":"web-A","deleted":false,"title":"Milk","quantity":"2",
+               "aisle":"Dairy","note":"","onList":true,"inCart":true,"cartedAt":4,"timesBought":3,"addedAt":2,"createdAt":1}""",
+        ).jsonObject
+        assertTrue(Codec.isEnvelope(raw))
+        val it = Codec.decode(raw) as ShopItem
+        assertEquals(ShopItem(id = "shop:milk", updatedAt = 5, deviceId = "web-A", title = "Milk", quantity = "2", aisle = "Dairy",
+            inCart = true, cartedAt = 4, timesBought = 3, addedAt = 2, createdAt = 1), it)
+        assertEquals(raw, Codec.encode(it))
+    }
 }

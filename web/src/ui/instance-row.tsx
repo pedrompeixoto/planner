@@ -5,6 +5,8 @@ import { data } from '../core/derived'
 import { formatReminder } from '../domain/quickadd'
 import { formatShortDate } from './format'
 import { InlineEdit } from './InlineEdit'
+import { NotesIcon } from './NotesIcon'
+import { RowMenu, type MenuItem } from './RowMenu'
 import { editor } from './state'
 
 /** A day-task row (also used for timed entries in the Today list). */
@@ -15,6 +17,8 @@ export function InstanceRow(props: {
   onClick?: () => void
   onToggle?: () => void
   onPointerDown?: (e: PointerEvent) => void
+  /** hover `⋯` actions; `onClick` runs first so the cursor is on this row */
+  menu?: MenuItem[]
 }) {
   const i = () => props.inst
   const reminder = () => data.reminders().get(i().item.id)?.[0]
@@ -65,8 +69,9 @@ export function InstanceRow(props: {
         <span class="icon muted" title="Doesn't roll over">⇥</span>
       </Show>
       <Show when={i().notes}>
-        <span class="has-notes">≡</span>
+        <NotesIcon />
       </Show>
+      <Show when={props.menu}>{(items) => <RowMenu items={items()} onOpen={() => props.onClick?.()} />}</Show>
     </div>
   )
 }

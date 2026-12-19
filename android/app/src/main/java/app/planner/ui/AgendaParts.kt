@@ -162,46 +162,14 @@ fun HourGrid(
     /** grid minutes, kept to the hours the grid shows */
     fun minuteAt(y: Float) = (h0 * 60 + (y / hourPx * 60f).roundToInt()).coerceIn(h0 * 60, h1 * 60)
 
-    // One finger at a time draws, moves or resizes. Near the top or bottom of the visible area
-    // the day scrolls; what follows the finger is kept inside the visible area.
-    val track = remember { EdgeTrack() }
-    var tracking by remember { mutableStateOf(false) }
-    fun followed(): Float {
-        val vp = viewport()
-        val f = if (vp != null) track.finger.coerceIn(vp.first, vp.second) else track.finger
-        return f - track.start + track.scrolled
-    }
-    fun trackStart(rootY: Float, withinGrid: Boolean, onFollow: (Float) -> Unit) {
-        track.start = rootY; track.finger = rootY; track.scrolled = 0f
-        track.withinGrid = withinGrid; track.onFollow = onFollow
-        tracking = true
-    }
-    fun trackMove(d: Float) { track.finger += d; track.onFollow(followed()) }
-    fun trackEnd() { tracking = false }
-    LaunchedEffect(tracking, scroll) {
-        if (!tracking || scroll == null) return@LaunchedEffect
-        val edge = with(density) { 80.dp.toPx() }
-        val maxSpeed = with(density) { 450.dp.toPx() } // per second, at the very edge
-        var last = 0L
-        var held = 0f // seconds in an edge zone: eases in, so crossing into it doesn't jump
-        while (tracking) {
-            val now = withFrameNanos { it }
-            val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
-            last = now
-            val (top, bottom) = viewport() ?: continue
-            val f = track.finger
-            var dir = when { f > bottom - edge -> 1f; f < top + edge -> -1f; else -> 0f }
-            // drawing and resizing stop once that end of the grid is in view
-            if (track.withinGrid && dir > 0 && gridRootY + gridHeightPx <= bottom) dir = 0f
-            if (track.withinGrid && dir < 0 && gridRootY >= top) dir = 0f
-            if (dir == 0f) { held = 0f; continue }
-            held += dt
-            val depth = (if (dir > 0) f - (bottom - edge) else top + edge - f) / edge
-            val speed = maxSpeed * depth.coerceIn(0f, 1f).let { it * it } * (held / 0.4f).coerceAtMost(1f)
-            val used = scroll.scrollBy(dir * speed * dt)
-            if (used != 0f) { track.scrolled += used; track.onFollow(followed()) }
-        }
-    }
+    // One finger at a time draws, moves or resizes; near the edges of the visible area the day scrolls.
+    val track = rememberEdgeScroll(scroll, viewport)
+    /** drawing and resizing stop scrolling once that end of the grid is in view */
+    val keepToGrid = { dir: Float, top: Float, bottom: Float -> if (dir > 0) gridRootY + gridHeightPx > bottom else gridRootY < top }
+    fun trackStart(rootY: Float, withinGrid: Boolean, onFollow: (Float) -> Unit) =
+        track.start(rootY, if (withinGrid) keepToGrid else EdgeScroll.ANYWHERE, onFollow)
+    fun trackMove(d: Float) = track.move(d)
+    fun trackEnd() = track.end()
 
     // gesture callbacks outlive the composition: they read the latest day through these
     val timedNow by rememberUpdatedState(day.timed)
@@ -292,15 +260,12 @@ fun HourGrid(
             }
         }
         for (h in h0 until h1) {
-            Box(Modifier.offset(y = HOUR * (h - h0)).fillMaxWidth().height(1.dp).background(t.border))
+            // the line starts after the label gutter, so "06:00" never reads "—06:00"
+            Box(Modifier.offset(x = 52.dp, y = HOUR * (h - h0)).width(width - 52.dp).height(1.dp).background(t.border))
             Text(
                 "%02d:00".format(h), fontFamily = Mono, fontSize = 11.sp, color = t.muted,
-                modifier = Modifier.offset(x = 8.dp, y = HOUR * (h - h0) - 8.dp).background(t.bg).padding(end = 4.dp),
+                modifier = Modifier.offset(x = 8.dp, y = HOUR * (h - h0) - 8.dp),
             )
-        }
-        if (date == app.today && nowMinute in h0 * 60 until h1 * 60) {
-            val y = HOUR * ((nowMinute - h0 * 60) / 60f)
-            Box(Modifier.offset(x = 52.dp, y = y - 1.dp).fillMaxWidth().height(2.dp).background(t.accent).zIndex(3f))
         }
         for (inst in day.timed) {
             val st = Dates.toMinutes(inst.start!!)
@@ -424,13 +389,68 @@ fun HourGrid(
     }
 }
 
-/** The finger of the gesture under way, in root px, and how far the day scrolled under it. */
-private class EdgeTrack {
-    var start = 0f
-    var finger = 0f
-    var scrolled = 0f
-    var withinGrid = true
-    var onFollow: (Float) -> Unit = {}
+/**
+ * A one-finger drag over a scrolling day. Near the top or bottom of the visible area the day
+ * scrolls, by time rather than per frame, easing in so crossing into the edge doesn't jump.
+ * What follows the finger gets how far the finger moved, kept inside the visible area, plus
+ * how far the day scrolled under it.
+ */
+class EdgeScroll internal constructor(private val viewport: () -> Pair<Float, Float>?) {
+    /** the finger, in root px, where it started and where it is */
+    internal var startY = 0f
+    internal var finger = 0f
+    internal var scrolled = 0f
+    /** whether the day may scroll in direction `dir` (1 down, -1 up), given the visible top and bottom */
+    internal var mayScroll: (Float, Float, Float) -> Boolean = ANYWHERE
+    private var onFollow: (Float) -> Unit = {}
+    internal var active by mutableStateOf(false)
+
+    internal fun followed(): Float {
+        val vp = viewport()
+        val f = if (vp != null) finger.coerceIn(vp.first, vp.second) else finger
+        return f - startY + scrolled
+    }
+    fun start(rootY: Float, mayScroll: (Float, Float, Float) -> Boolean = ANYWHERE, onFollow: (Float) -> Unit) {
+        startY = rootY; finger = rootY; scrolled = 0f
+        this.mayScroll = mayScroll; this.onFollow = onFollow
+        active = true
+    }
+    fun move(d: Float) { finger += d; onFollow(followed()) }
+    internal fun scrolledBy(px: Float) { scrolled += px; onFollow(followed()) }
+    fun end() { active = false }
+
+    companion object { val ANYWHERE: (Float, Float, Float) -> Boolean = { _, _, _ -> true } }
+}
+
+/** An [EdgeScroll] for `scroll`, whose visible top and bottom in root px `viewport` gives. */
+@Composable
+fun rememberEdgeScroll(scroll: ScrollState?, viewport: () -> Pair<Float, Float>?): EdgeScroll {
+    val density = LocalDensity.current
+    val viewportNow by rememberUpdatedState(viewport)
+    val edge = remember { EdgeScroll { viewportNow() } }
+    LaunchedEffect(edge.active, scroll) {
+        if (!edge.active || scroll == null) return@LaunchedEffect
+        val zone = with(density) { 80.dp.toPx() }
+        val maxSpeed = with(density) { 450.dp.toPx() } // per second, at the very edge
+        var last = 0L
+        var held = 0f // seconds in an edge zone: eases in, so crossing into it doesn't jump
+        while (edge.active) {
+            val now = withFrameNanos { it }
+            val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
+            last = now
+            val (top, bottom) = viewportNow() ?: continue
+            val f = edge.finger
+            var dir = when { f > bottom - zone -> 1f; f < top + zone -> -1f; else -> 0f }
+            if (dir != 0f && !edge.mayScroll(dir, top, bottom)) dir = 0f
+            if (dir == 0f) { held = 0f; continue }
+            held += dt
+            val depth = (if (dir > 0) f - (bottom - zone) else top + zone - f) / zone
+            val speed = maxSpeed * depth.coerceIn(0f, 1f).let { it * it } * (held / 0.4f).coerceAtMost(1f)
+            val used = scroll.scrollBy(dir * speed * dt)
+            if (used != 0f) edge.scrolledBy(used)
+        }
+    }
+    return edge
 }
 
 private fun Modifier.pointerInputDrag(
@@ -500,6 +520,7 @@ fun QuickAddBar(
     prefill: String? = null,
     onPrefillTaken: () -> Unit = {},
     onTextChange: (String) -> Unit = {},
+    onEmptyDone: () -> Unit = {},
     onAdd: (String) -> Unit,
 ) {
     val t = LocalTokens.current
@@ -516,7 +537,7 @@ fun QuickAddBar(
         onPrefillTaken()
     }
     val submit = {
-        if (value.text.isNotBlank()) onAdd(value.text.trim())
+        if (value.text.isNotBlank()) onAdd(value.text.trim()) else onEmptyDone()
         value = TextFieldValue("")
         onTextChange("")
     }
@@ -544,85 +565,6 @@ fun findInstance(app: AppState, key: String): Instance? {
     if (c < 0) return s.agenda[key]?.takeIf { !it.deleted }?.let(Agenda::single)
     val series = s.agenda[key.substring(0, c)]?.takeIf { !it.deleted } ?: return null
     return Agenda.occurrence(series, key.substring(c + 1), s.occurrences[key])
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AgendaEditSheet(app: AppState, key: String) {
-    val inst = remember(key) { findInstance(app, key) } ?: run { app.editing = null; return }
-    val t = LocalTokens.current
-    val reminder = remember(key) { app.repo.state.value.reminders.values.firstOrNull { !it.deleted && it.itemId == inst.item.id } }
-    var title by remember { mutableStateOf(inst.title) }
-    var date by remember { mutableStateOf(inst.date) }
-    var time by remember { mutableStateOf(inst.start?.let { "$it-${inst.end ?: ""}" } ?: "") }
-    var notes by remember { mutableStateOf(inst.notes) }
-    var rollover by remember { mutableStateOf(inst.item.rollover) }
-    var rem by remember { mutableStateOf(reminder?.let { QuickAdd.formatReminder(it.offsetMinutes, it.atTime) } ?: "") }
-    var repeat by remember { mutableStateOf(inst.item.repeat?.let(QuickAdd::formatRepeat) ?: "") }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    fun save() {
-        app.editing = null
-        var p = Patch()
-        if (title.isNotBlank() && title.trim() != inst.title) p = p.copy(title = title.trim())
-        if (notes != inst.notes) p = p.copy(notes = notes)
-        if (date != inst.date && Dates.isLocalDate(date)) p = p.copy(date = date)
-        val curTime = inst.start?.let { "$it-${inst.end ?: ""}" } ?: ""
-        if (time.trim() != curTime) {
-            if (time.isBlank()) p = p.copy(time = null to null)
-            else QuickAdd.parseTimeRange(time.trim(), true)?.let { p = p.copy(time = it.first to it.second) } ?: app.message("Not a time: $time")
-        }
-        if (p != Patch()) app.editInst(inst, p, "saved")
-        val series = app.repo.state.value.agenda[inst.item.id]
-        if (series != null && rollover != series.rollover) app.repo.commit(listOf(series.copy(rollover = rollover)), "rollover")
-        val rv = rem.trim()
-        if (rv != (reminder?.let { QuickAdd.formatReminder(it.offsetMinutes, it.atTime) } ?: "")) {
-            if (rv.isEmpty()) reminder?.let { app.repo.commit(listOf(it.copy(deleted = true)), "reminder") }
-            else QuickAdd.parseReminder(rv)?.let { spec ->
-                app.repo.commit(listOf(reminder?.copy(offsetMinutes = spec.offsetMinutes, atTime = spec.atTime)
-                    ?: Reminder(id = uuidv7(), itemId = inst.item.id, offsetMinutes = spec.offsetMinutes, atTime = spec.atTime)), "reminder")
-            } ?: app.message("Not a reminder: $rv")
-        }
-        val rp = repeat.trim()
-        if (rp != (inst.item.repeat?.let(QuickAdd::formatRepeat) ?: "")) {
-            val cur = app.repo.state.value.agenda[inst.item.id]
-            if (cur != null) {
-                if (rp.isEmpty()) app.repo.commit(
-                    listOf(cur.copy(repeat = null, date = inst.date)) + app.repo.ops.occurrencesOf(cur.id).map { it.copy(deleted = true) }, "repeat off",
-                ) else {
-                    val start = if (cur.repeat != null) cur.date else inst.date
-                    QuickAdd.parseRepeat(rp, start)?.let { app.repo.commit(listOf(cur.copy(date = start, repeat = it)), "repeat") }
-                        ?: app.message("Not a repeat: $rp")
-                }
-            }
-        }
-    }
-
-    ModalBottomSheet(onDismissRequest = { save() }, sheetState = sheet, containerColor = t.surface) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(if (inst.isOccurrence) "Repeating event" else if (inst.start != null) "Event" else "Day task", color = t.muted, fontSize = 12.sp)
-            OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(date, { date = it }, Modifier.weight(1f), label = { Text("Date") }, singleLine = true)
-                OutlinedTextField(time, { time = it }, Modifier.weight(1f), label = { Text("Time") }, placeholder = { Text("14:00-15:00") }, singleLine = true)
-            }
-            OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth().heightIn(min = 100.dp), label = { Text("Notes") })
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(rem, { rem = it }, Modifier.weight(1f), label = { Text("Reminder") }, placeholder = { Text("-15 / 9:30") }, singleLine = true)
-                OutlinedTextField(repeat, { repeat = it }, Modifier.weight(1f), label = { Text("Repeat") }, placeholder = { Text("mon,wed") }, singleLine = true)
-            }
-            if (time.isBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Roll over if unfinished", Modifier.weight(1f))
-                Switch(rollover, { rollover = it })
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { app.editing = null; app.deleteInst(inst) }) { Text("Delete", color = t.danger) }
-                OutlinedButton(onClick = { date = Dates.addDays(if (inst.date < app.today) app.today else inst.date, 1) }) { Text("Tomorrow") }
-                Spacer(Modifier.weight(1f))
-                Button(onClick = { save() }) { Text("Save") }
-            }
-        }
-    }
 }
 
 /** Places a day task between neighbours in a list (by sortKey). */

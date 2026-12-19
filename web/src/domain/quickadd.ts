@@ -205,3 +205,52 @@ export function parseQuickAdd(input: string, date: LocalDate): QuickAdd {
   }
   return { title: title.join(' '), start, end, rollover, reminder, repeat }
 }
+
+// ---- live preview while typing ------------------------------------------------------
+
+const DAY_LABELS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const UNITS = { daily: ['day', 'days'], weekly: ['week', 'weeks'], monthly: ['month', 'months'], yearly: ['year', 'years'] } as const
+
+const minutesText = (m: number) => (m % 60 === 0 && m >= 60 ? `${m / 60} h` : m > 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`)
+
+/** A repeat in words: "every day", "weekdays", "Mon, Wed", "every 2 weeks on Thu", "monthly until 2027-06-30". */
+export function describeRepeat(r: Repeat): string {
+  let s: string
+  const days = r.weekdays.map((d) => DAY_LABELS[d]).join(', ')
+  if (r.freq === 'weekly' && r.interval === 1) {
+    s = r.weekdays.join() === '1,2,3,4,5' ? 'weekdays' : r.weekdays.join() === '6,7' ? 'weekends' : `every ${days}`
+  } else if (r.interval === 1) s = { daily: 'every day', monthly: 'monthly', yearly: 'yearly', weekly: '' }[r.freq]
+  else s = `every ${r.interval} ${UNITS[r.freq][1]}` + (r.freq === 'weekly' && days ? ` on ${days}` : '')
+  if (r.freq === 'monthly' && r.monthMode === 'nthWeekday') s += ' (same weekday)'
+  if (r.until) s += ` until ${r.until}`
+  else if (r.count) s += ` ×${r.count}`
+  return s
+}
+
+/**
+ * What the quick-add parser understood, in words, for the line above the field:
+ * `parts` like "🕘 9:30–10:30", "🔔 10 min before", "↻ every Mon, Wed", "rolls over";
+ * `problems` for words that look like a code but don't parse ("@-1x"), which stay in the title.
+ * Both empty for a plain title.
+ */
+export function describeQuickAdd(input: string, date: LocalDate): { parts: string[]; problems: string[] } {
+  const q = parseQuickAdd(input, date)
+  const parts: string[] = []
+  if (q.start) parts.push(`🕘 ${q.start}${q.end ? '–' + q.end : ''}`)
+  if (q.reminder)
+    parts.push(
+      q.reminder.atTime
+        ? `🔔 at ${q.reminder.atTime}`
+        : q.reminder.offsetMinutes === 0
+          ? '🔔 at start'
+          : `🔔 ${minutesText(q.reminder.offsetMinutes!)} before`,
+    )
+  if (q.repeat) parts.push(`↻ ${describeRepeat(q.repeat)}`)
+  if (q.rollover === true) parts.push('rolls over')
+  if (q.rollover === false) parts.push("doesn't roll over")
+  const problems = q.title
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && (w[0] === '@' || w[0] === '*' || (w[0] === '!' && /^![a-z]+$/.test(w))))
+    .map((w) => `can't read '${w}'`)
+  return { parts, problems }
+}

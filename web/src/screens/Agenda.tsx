@@ -1,5 +1,5 @@
 import { addDays, dayView, fromMinutes, startOfWeek, toMinutes, type Instance } from '@planner/shared'
-import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show, untrack } from 'solid-js'
 import { today } from '../core/clock'
 import { data } from '../core/derived'
 import { setting } from '../core/settings'
@@ -7,9 +7,10 @@ import { useCommands } from '../ui/commands'
 import { createDayModel, gridRange, lanes, type DayModel, type Entry } from '../ui/day-model'
 import { startDrag } from '../ui/drag'
 import { startGridDrag, startTaskDrag, startWeekDrag } from '../ui/drag-agenda'
-import { formatLongDate, formatShortDate, weekdayName } from '../ui/format'
+import { formatLongDate, formatShortDate, formatWeekRange, weekdayName } from '../ui/format'
 import { InlineEdit } from '../ui/InlineEdit'
 import { InstanceRow } from '../ui/instance-row'
+import { AddRow } from '../ui/RowMenu'
 import { useScreenKeys } from '../ui/list'
 import { agendaDate, agendaWeek, editor, setAgendaDate, setAgendaWeek } from '../ui/state'
 import { toggleInst } from '../ui/agenda-actions'
@@ -46,9 +47,21 @@ export function Agenda() {
   return (
     <div class="agenda">
       <header class="screen-head">
-        <h1>{formatLongDate(agendaDate())}</h1>
-        <Show when={agendaDate() === today()}>
-          <span class="pill accent">today</span>
+        <Show
+          when={agendaWeek()}
+          fallback={
+            <>
+              <h1>{formatLongDate(agendaDate())}</h1>
+              <Show when={agendaDate() === today()}>
+                <span class="pill accent">today</span>
+              </Show>
+            </>
+          }
+        >
+          <h1>{formatWeekRange(startOfWeek(agendaDate()), addDays(startOfWeek(agendaDate()), 6))}</h1>
+          <Show when={startOfWeek(agendaDate()) === startOfWeek(today())}>
+            <span class="pill accent">this week</span>
+          </Show>
         </Show>
         <span class="head-nav">
           <button class="ghost" onClick={() => go(agendaWeek() ? -7 : -1)} title="h / H">
@@ -60,12 +73,14 @@ export function Agenda() {
           <button class="ghost" onClick={() => go(agendaWeek() ? 7 : 1)} title="l / L">
             ▶
           </button>
-          <button class="ghost" classList={{ active: !agendaWeek() }} onClick={() => setAgendaWeek(false)}>
-            Day
-          </button>
-          <button class="ghost" classList={{ active: agendaWeek() }} onClick={() => setAgendaWeek(true)} title="v">
-            Week
-          </button>
+          <span class="segmented" title="v">
+            <button classList={{ on: !agendaWeek() }} onClick={() => setAgendaWeek(false)}>
+              Day
+            </button>
+            <button classList={{ on: agendaWeek() }} onClick={() => setAgendaWeek(true)}>
+              Week
+            </button>
+          </span>
         </span>
       </header>
       <Show when={agendaWeek()} fallback={<DayPanes model={model} />}>
@@ -75,10 +90,10 @@ export function Agenda() {
   )
 }
 
-/** Hour grid + day task list for one day. Also used by Today (stacked). */
-export function DayPanes(props: { model: DayModel; stacked?: boolean }) {
+/** Hour grid + day task list for one day. */
+export function DayPanes(props: { model: DayModel }) {
   const m = props.model
-  const date = () => (props.stacked ? today() : agendaDate())
+  const date = agendaDate
   const range = createMemo(() => gridRange(m.view().timed, setting('dayStartHour'), setting('dayEndHour')))
   const hours = createMemo(() => {
     const [s, e] = range()
@@ -89,7 +104,7 @@ export function DayPanes(props: { model: DayModel; stacked?: boolean }) {
   let gridScroller!: HTMLDivElement
   let tasksPane!: HTMLDivElement
 
-  const refs = { gridScroller: () => gridScroller, tasksPane: () => tasksPane, range, canChangeDay: !props.stacked }
+  const refs = { gridScroller: () => gridScroller, tasksPane: () => tasksPane, range, canChangeDay: true }
   const top = (min: number) => ((min - range()[0] * 60) * PX_PER_HOUR) / 60
 
   // keep the cursor's block in view; on open, scroll to the current hour
@@ -102,10 +117,15 @@ export function DayPanes(props: { model: DayModel; stacked?: boolean }) {
       if (y < st + 8 || y > st + h - 40) gridScroller.scrollTop = Math.max(0, y - h / 3)
     }),
   )
-  onMount(() => {
-    if (props.stacked) return
-    gridScroller.scrollTop = Math.max(0, top(untrack(nowMin)) - gridScroller.clientHeight / 3)
-  })
+  // opening a day: today at the current hour (a third of the way down), other days at their first entry
+  createEffect(
+    on(date, (d) => {
+      if (!gridScroller) return
+      const first = m.view().timed[0]?.start
+      const y = d === today() ? top(untrack(nowMin)) - gridScroller.clientHeight / 3 : first ? top(toMinutes(first)) - PX_PER_HOUR : 0
+      gridScroller.scrollTop = Math.max(0, y)
+    }),
+  )
 
   const tasksSections = createMemo(() => {
     const es = m.entries()
@@ -123,8 +143,10 @@ export function DayPanes(props: { model: DayModel; stacked?: boolean }) {
   // bottom it scrolls (the drag engine), and the box stays within the grid's hours
   const [ghost, setGhost] = createSignal<{ from: number; to: number } | null>(null)
   let drew = false
+  let pressedBlock = false
   function drawBox(ev: PointerEvent) {
-    if (ev.button !== 0 || (ev.target as Element).closest('.block')) return
+    pressedBlock = !!(ev.target as Element).closest('.block')
+    if (ev.button !== 0 || pressedBlock) return
     const grid = ev.currentTarget as HTMLElement
     const [h0, h1] = range()
     const minuteAt = (y: number) => {
@@ -173,18 +195,23 @@ export function DayPanes(props: { model: DayModel; stacked?: boolean }) {
         m.setCursor(x.i)
         startTaskDrag(ev, x.e, date, refs)
       }}
+      menu={[
+        { label: 'Details', hint: 'Enter', run: () => m.api.details?.() },
+        { label: 'Delete', hint: 'dd', danger: true, run: () => m.api.remove?.(1) },
+      ]}
     />
   )
 
   return (
-    <div class="day-panes" classList={{ stacked: !!props.stacked }}>
+    <div class="day-panes">
       <div class="grid-pane" ref={gridScroller} classList={{ focused: m.pane() === 'grid' }}>
         <div
           class="grid"
           style={{ height: `${hours().length * PX_PER_HOUR}px` }}
           onClick={(ev) => {
-            // empty grid only: blocks handle their own clicks; a drawn box already opened its draft
-            if ((ev.target as Element).closest('.block') || drew) return
+            // empty grid only: blocks handle their own clicks; a drawn box already opened its draft.
+            // A press that started on a block can end on empty grid when selecting it scrolls the grid.
+            if ((ev.target as Element).closest('.block') || drew || pressedBlock) return
             const y = ev.clientY - ev.currentTarget.getBoundingClientRect().top
             m.openAt(range()[0] * 60 + Math.floor((y / PX_PER_HOUR) * 2) * 30)
           }}
@@ -251,6 +278,9 @@ export function DayPanes(props: { model: DayModel; stacked?: boolean }) {
           <Show when={editingDraft() && m.draft()!.at >= tasksSections().tasks.length}>
             <DraftRow />
           </Show>
+          <Show when={!editingDraft()}>
+            <AddRow label="Add task" hint="o" onAdd={() => m.openAt(null)} />
+          </Show>
         </div>
         <Show when={m.entries().length === 0 && !editingDraft()}>
           <div class="empty">
@@ -291,7 +321,7 @@ function Block(props: {
   return (
     <div
       class="block"
-      classList={{ cursor: isCursor(), done: i().done, current: isNext(), short: e() - s() < 45 }}
+      classList={{ cursor: isCursor(), done: i().done, current: isNext(), short: e() - s() < 45, tiny: e() - s() < 30 }}
       data-key={i().key}
       style={{
         top: `${props.top(s())}px`,
@@ -331,7 +361,11 @@ function WeekView(props: { model: DayModel }) {
   const views = createMemo(() =>
     days().map((d) => {
       const v = dayView(d, today(), data.agenda(), data.occurrences())
-      return { date: d, items: [...v.timed, ...v.overdue, ...v.carried, ...v.dayTasks] }
+      const tag = (section: Entry['section']) => (inst: Instance) => ({ inst, section })
+      return {
+        date: d,
+        items: [...v.timed.map(tag('timed')), ...v.overdue.map(tag('overdue')), ...v.carried.map(tag('carried')), ...v.dayTasks.map(tag('tasks'))],
+      }
     }),
   )
   let container!: HTMLDivElement
@@ -360,10 +394,10 @@ function WeekView(props: { model: DayModel }) {
                 when={selected()}
                 fallback={
                   <For each={col.items}>
-                    {(inst) => (
+                    {({ inst, section }, k) => (
                       <div
                         class="witem"
-                        classList={{ done: inst.done }}
+                        classList={{ done: inst.done, 'first-task': section !== 'timed' && k() > 0 && col.items[k() - 1]!.section === 'timed' }}
                         onPointerDown={(ev) => startWeekDrag(ev, inst, col.date, container)}
                         onClick={() => {
                           setAgendaDate(col.date)
@@ -374,6 +408,7 @@ function WeekView(props: { model: DayModel }) {
                           <span class="time">{inst.start}</span>
                         </Show>
                         <span class="title">{inst.title}</span>
+                        <WeekBadge inst={inst} section={section} />
                       </div>
                     )}
                   </For>
@@ -383,7 +418,11 @@ function WeekView(props: { model: DayModel }) {
                   {(e, k) => (
                     <div
                       class="witem"
-                      classList={{ done: e.inst.done, cursor: props.model.cursor() === k(), overdue: e.section === 'overdue' }}
+                      classList={{
+                        done: e.inst.done,
+                        cursor: props.model.cursor() === k(),
+                        'first-task': e.section !== 'timed' && k() > 0 && k() === props.model.gridCount(),
+                      }}
                       onPointerDown={(ev) => {
                         props.model.setCursor(k())
                         startWeekDrag(ev, e.inst, col.date, container)
@@ -395,6 +434,7 @@ function WeekView(props: { model: DayModel }) {
                       <Show when={editor()?.key === e.inst.key} fallback={<span class="title">{e.inst.title}</span>}>
                         <InlineEdit editor={editor()!} />
                       </Show>
+                      <WeekBadge inst={e.inst} section={e.section} />
                     </div>
                   )}
                 </For>
@@ -412,3 +452,17 @@ function WeekView(props: { model: DayModel }) {
   )
 }
 
+
+/** Week columns keep the day view's tags: overdue, and where a carried task came from. */
+function WeekBadge(props: { inst: Instance; section: Entry['section'] }) {
+  return (
+    <>
+      <Show when={props.section === 'overdue'}>
+        <span class="badge danger">overdue</span>
+      </Show>
+      <Show when={props.section === 'carried' && props.inst.date < today()}>
+        <span class="badge muted">from {formatShortDate(props.inst.date).split(' ').slice(1).join(' ')}</span>
+      </Show>
+    </>
+  )
+}

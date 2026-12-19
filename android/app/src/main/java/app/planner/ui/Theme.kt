@@ -18,11 +18,14 @@ data class Tokens(
     val surface: Color,
     val raised: Color,
     val border: Color = Color(0xFF2C313C),
+    /** empty past habit cells and other non-text marks that must stay visible: 3:1 on bg */
+    val borderStrong: Color = Color(0xFF5A6170),
     val text: Color = Color(0xFFE6E8EE),
     val muted: Color = Color(0xFF9AA1AE),
     val accent: Color = Color(0xFFF5A524),
     val accentSoft: Color = Color(0x2EF5A524),
     val done: Color = Color(0xFF4ADE80),
+    val doneSoft: Color = Color(0x2E4ADE80),
     val danger: Color = Color(0xFFF87171),
     val dangerSoft: Color = Color(0x24F87171),
 )

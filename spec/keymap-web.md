@@ -86,6 +86,23 @@ Mouse drag and drop for all of these: see [drag-and-drop.md](drag-and-drop.md).
 **Recurring scope prompt:** editing, dragging or deleting an occurrence shows
 `this (t) · following (f) · all (a)`; one key picks, `Esc` cancels.
 
+**Preview while typing:** the status line shows what quick-add understood
+(`🕘 09:30–10:30 · 🔔 10 min before · ↻ every Mon, Wed`) and, in red, codes it can't read
+(`can't read '@-1x'`; they stay in the title). The details panel shows the same under each field.
+
+## Today
+
+No hour grid (that's Agenda). The cursor runs over the screen in order: the Now / Next card,
+the habit chips, the tasks (overdue, carried over, today's), "N done" when open, Later today,
+Earlier when open.
+
+| Key | Action |
+|---|---|
+| `x` `Space` | Toggle done; on a habit chip, log / un-log today |
+| `o` `O` | New entry (quick-add syntax; a time makes it timed) |
+| `J` `K` | Reorder a task; on a timed entry, 15 min later / earlier |
+| `Enter`, `dd`, `r`, `R`, `[` `]` | As on Agenda |
+
 ## Habits
 
 | Key | Action |
@@ -95,6 +112,21 @@ Mouse drag and drop for all of these: see [drag-and-drop.md](drag-and-drop.md).
 | `H` `L` | Previous / next week |
 | `t` | Jump to this week |
 | `T` | Set the target of the selected habit |
+
+## Shop (`5`)
+
+The list goes aisle by aisle, then "In the cart". The cursor runs over the items in that order.
+
+| Key | Action |
+|---|---|
+| `x` `Space` | Into the cart / back on the list (the cursor stays in place, on the next item) |
+| `o` `O` | Add: `2 milk`, `500g flour`, `batteries #hardware`. Enter adds and stays open for the next; `Tab` takes the first suggestion; `Esc` closes |
+| `i` `a` `cc` | Rename |
+| `q` | Quantity |
+| `#` | Aisle |
+| `Enter` | Note |
+| `dd` | Remove from the list (kept for suggestions; `u` undoes) |
+| `C` | Clear the cart: bought, off the list |
 
 ## Commands
 
@@ -109,5 +141,15 @@ Mouse drag and drop for all of these: see [drag-and-drop.md](drag-and-drop.md).
 | `:set rollover` / `:set norollover` | Default rollover for new day tasks |
 | `:set confirm` / `:set noconfirm` | Ask before deleting (default) / delete at once |
 | `:export` / `:import` | JSON backup |
-| `:archive` | Show completed tasks |
+| `:archive` | Show older completed tasks (done before today) |
+| `:archived` | Show / hide archived habits |
+| `:buy 2 milk` | Add to the shopping list from any screen |
+| `:forget` | Shop: forget the selected item for good (no more suggestions) |
+| `:uncheck` | Shop: take everything back out of the cart |
 | `:notify on` / `:notify off` | Reminders on this browser |
+
+## Mouse
+
+Everything above also works with the mouse: rows show a `⋯` menu on hover (Details, Schedule,
+Delete, with their keys), lists end with a `+ Add …` row, the y/n delete question has clickable
+`y` / `n`, and a todo scheduled in the agenda shows a date chip that opens that day.

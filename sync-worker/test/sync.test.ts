@@ -68,6 +68,17 @@ describe('sync', () => {
     expect((await sync('B', b.cursor, [])).changes).toEqual([])
   })
 
+  it('relays shopping items; two devices adding "milk" converge on one record', async () => {
+    const milk = (deviceId: string, updatedAt: number, quantity: string) => ({
+      type: 'shopItem', id: 'shop:milk', updatedAt, deviceId, deleted: false, title: 'Milk', quantity,
+      aisle: '', note: '', onList: true, inCart: false, cartedAt: null, timesBought: 0, addedAt: updatedAt, createdAt: updatedAt,
+    }) as AnyRecord
+    await sync('A', 0, [milk('A', 1000, '1')])
+    await sync('B', 0, [milk('B', 2000, '2')])
+    const c = await sync('C', 0, [])
+    expect(c.changes).toEqual([expect.objectContaining({ type: 'shopItem', id: 'shop:milk', quantity: '2' })])
+  })
+
   it('last write wins; the loser gets the winner back', async () => {
     await sync('A', 0, [task('t', { title: 'new', updatedAt: 2000 })])
     const res = await sync('B', 0, [task('t', { title: 'old', updatedAt: 1500, deviceId: 'B' })])

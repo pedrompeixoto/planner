@@ -23,7 +23,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import app.planner.R
 import app.planner.core.Agenda
 import app.planner.core.Dates
 import app.planner.core.Habits
@@ -78,6 +82,13 @@ fun rememberNowMinute(app: AppState): Int {
     return now
 }
 
+/** "Mon 14 Dec": the Today title's date. */
+fun shortDate(date: String): String {
+    val d = Dates.parse(date)
+    return d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) + " " + d.dayOfMonth + " " +
+        d.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+}
+
 fun dayLabel(date: String, today: String): String {
     val d = Dates.parse(date)
     val rel = when (Dates.diffDays(date, today)) {
@@ -92,7 +103,7 @@ fun dayLabel(date: String, today: String): String {
 
 /** One day: overdue/carried (today only), day tasks, hour grid. */
 @Composable
-fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) {
+fun AgendaDay(app: AppState, date: String) {
     val t = LocalTokens.current
     val snap by app.repo.state.collectAsState()
     val nowMinute = rememberNowMinute(app)
@@ -125,6 +136,27 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
         if (y != null) scroll.animateScrollTo((y - hourPx * 2).roundToInt().coerceAtLeast(0))
     }
 
+    // the visible part of the scroll, for autoscroll while dragging (the dock covers the bottom)
+    var viewTop by remember { mutableFloatStateOf(0f) }
+    var viewBottom by remember { mutableFloatStateOf(0f) }
+    val dockPx = with(density) { LocalDockInset.current.toPx() }
+    val viewport = { if (viewBottom > viewTop) viewTop to viewBottom else null }
+
+    // opening a day with no tasks: today at the current hour (a third of the way down), other days at
+    // their first entry. With tasks it opens at the top, so they're the first thing seen.
+    var opened by remember { mutableStateOf(false) }
+    LaunchedEffect(gridY) {
+        val gy = gridY ?: return@LaunchedEffect
+        if (opened || app.highlight != null) return@LaunchedEffect
+        opened = true
+        if (day.dayTasks.isNotEmpty() || day.carried.isNotEmpty() || day.overdue.isNotEmpty()) return@LaunchedEffect
+        val minute = if (date == app.today) nowMinute else day.timed.firstOrNull()?.start?.let { Dates.toMinutes(it) - 60 } ?: return@LaunchedEffect
+        val lead = if (date == app.today) (viewBottom - viewTop).coerceAtLeast(0f) / 3 else 0f
+        scroll.scrollTo((gy + gridPad + (minute - h0 * 60) / 60f * hourPx - lead).roundToInt().coerceAtLeast(0))
+    }
+    // a day task dragged near the top or bottom scrolls the day; dy then includes the scroll
+    val taskEdge = rememberEdgeScroll(scroll, viewport)
+
     fun dropTarget(inst: Instance): Any? {
         val center = (rowTops[inst.key] ?: return null) + rowH / 2 + dy
         if (center > gridTop) {
@@ -135,9 +167,13 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
         return others.count { (rowTops[it.key] ?: 0f) + rowH / 2 < center }
     }
 
+    /** the time a dragged day task would get, while it's over the grid */
+    fun dropTime(inst: Instance): Int? =
+        (dropTarget(inst) as? Int)?.takeIf { (rowTops[inst.key] ?: 0f) + rowH / 2 + dy > gridTop }
+
     fun drop(inst: Instance) {
         when (val tg = dropTarget(inst)) {
-            is Int -> if (tg >= 0 && (rowTops[inst.key] ?: 0f) + rowH / 2 + dy > gridTop) {
+            is Int -> if (dropTime(inst) != null) {
                 app.editInst(inst, Patch(time = Dates.fromMinutes(tg) to Dates.fromMinutes(minOf(tg + 60, 24 * 60 - 1))), "scheduled")
             } else if (inst in day.dayTasks) {
                 val from = day.dayTasks.indexOf(inst)
@@ -150,16 +186,11 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
         }
     }
 
-    // the visible part of the scroll, for autoscroll while drawing a box (the dock covers the bottom)
-    var viewTop by remember { mutableFloatStateOf(0f) }
-    var viewBottom by remember { mutableFloatStateOf(0f) }
-    val dockPx = with(density) { LocalDockInset.current.toPx() }
     Column(
         Modifier.fillMaxSize()
             .onGloballyPositioned { viewTop = it.positionInRoot().y; viewBottom = viewTop + it.size.height - dockPx }
             .verticalScroll(scroll, enabled = dragKey == null),
     ) {
-        header()
         if (date == app.today && day.overdue.isNotEmpty()) {
             SectionTitle("Overdue", danger = true)
             day.overdue.forEach { InstanceRow(app, it, "overdue", track(it.key)) }
@@ -175,8 +206,7 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
         )
         day.dayTasks.forEach { inst ->
             val dragging = dragKey == inst.key
-            InstanceRow(
-                app, inst, "day",
+            Box(
                 track(inst.key)
                     .zIndex(if (dragging) 5f else 0f)
                     .onGloballyPositioned { if (dragKey == null) rowTops[inst.key] = it.positionInRoot().y }
@@ -184,23 +214,29 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
                     .background(if (dragging) t.raised else t.bg)
                     .pointerInput(inst.key, day) {
                         detectDragGesturesAfterLongPress(
-                            onDragStart = { dragKey = inst.key; dy = 0f; lastSlot = null; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
-                            onDrag = { ch, a ->
-                                ch.consume(); dy += a.y
-                                val s = dropTarget(inst)
-                                if (s != lastSlot) { lastSlot = s; haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+                            onDragStart = { o ->
+                                dragKey = inst.key; dy = 0f; lastSlot = null
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                taskEdge.start((rowTops[inst.key] ?: 0f) + o.y) { d ->
+                                    dy = d
+                                    val s = dropTarget(inst)
+                                    if (s != lastSlot) { lastSlot = s; haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }
+                                }
                             },
-                            onDragEnd = { drop(inst); dragKey = null; dy = 0f },
-                            onDragCancel = { dragKey = null; dy = 0f },
+                            onDrag = { ch, a -> ch.consume(); taskEdge.move(a.y) },
+                            onDragEnd = { taskEdge.end(); drop(inst); dragKey = null; dy = 0f },
+                            onDragCancel = { taskEdge.end(); dragKey = null; dy = 0f },
                         )
                     },
-            )
-        }
-        dragKey?.let { k ->
-            val inst = day.dayTasks.find { it.key == k }
-            val tg = inst?.let { dropTarget(it) }
-            if (inst != null && (rowTops[k] ?: 0f) + rowH / 2 + dy > gridTop && tg is Int) {
-                Text("→ ${Dates.fromMinutes(tg)}", color = t.accent, fontFamily = Mono, modifier = Modifier.padding(start = 16.dp))
+            ) {
+                InstanceRow(app, inst, "day")
+                // the time it would get, on the row itself: a line above the grid would push the grid down mid-drag
+                if (dragging) dropTime(inst)?.let { m ->
+                    Text(
+                        "→ ${Dates.fromMinutes(m)}", color = t.accent, fontFamily = Mono,
+                        modifier = Modifier.align(Alignment.CenterEnd).background(t.raised).padding(horizontal = 12.dp),
+                    )
+                }
             }
         }
         SectionTitle("Schedule")
@@ -211,7 +247,7 @@ fun AgendaDay(app: AppState, date: String, header: @Composable () -> Unit = {}) 
                 onTapSlot = { app.startEntryAt(date, it) },
                 onDrawSlot = { from, to -> app.startEntryAt(date, from, to) },
                 scroll = scroll,
-                viewport = { if (viewBottom > viewTop) viewTop to viewBottom else null },
+                viewport = viewport,
             )
         }
         Spacer(Modifier.height(24.dp + LocalDockInset.current))
@@ -238,10 +274,14 @@ fun AgendaScreen(app: AppState) {
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }) { Text("‹", fontSize = 20.sp) }
+            IconButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }) {
+                Icon(painterResource(R.drawable.ic_chevron_left), "Previous day", tint = t.muted)
+            }
             Text(dayLabel(app.agendaDate, app.today), Modifier.weight(1f), fontWeight = FontWeight.Medium, color = t.text)
-            if (app.agendaDate != app.today) TextButton(onClick = { app.agendaDate = app.today }) { Text("Today") }
-            TextButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }) { Text("›", fontSize = 20.sp) }
+            if (app.agendaDate != app.today) TextButton(onClick = { app.agendaDate = app.today }) { Text("Today", color = t.text) }
+            IconButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }) {
+                Icon(painterResource(R.drawable.ic_chevron_right), "Next day", tint = t.muted)
+            }
         }
         WeekStrip(app)
         HorizontalPager(state = pager, modifier = Modifier.weight(1f), beyondViewportPageCount = 1) { page ->
@@ -277,53 +317,6 @@ private fun WeekStrip(app: AppState) {
             Text("${Dates.parse(d).dayOfMonth}", fontWeight = if (d == app.today || active) FontWeight.Bold else FontWeight.Normal,
                 color = if (d == app.today) t.accent else t.text)
             Text(if ((busy[d] ?: 0) > 0) "•" else " ", color = t.muted, fontSize = 10.sp)
-        }
-    }
-}
-
-@Composable
-fun TodayScreen(app: AppState) {
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) {
-            AgendaDay(app, app.today, header = {
-                Text(dayLabel(app.today, app.today), Modifier.padding(start = 16.dp, top = 4.dp), color = LocalTokens.current.muted, fontSize = 13.sp)
-                HabitStrip(app)
-            })
-        }
-    }
-}
-
-/** Habits due this period, tap to log today. */
-@Composable
-private fun HabitStrip(app: AppState) {
-    val t = LocalTokens.current
-    val snap by app.repo.state.collectAsState()
-    val habits = snap.habits.values.filter { !it.deleted && !it.archived }.sortedBy { it.sortKey }
-    if (habits.isEmpty()) return
-    val dates = remember(snap.habitLogs) {
-        snap.habitLogs.values.filter { !it.deleted }.groupBy({ it.habitId }, { it.date }).mapValues { it.value.toSet() }
-    }
-    SectionTitle("Habits")
-    LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        items(habits, key = { it.id }) { h ->
-            val ds = dates[h.id].orEmpty()
-            val n = Habits.countInPeriod(h.period, ds, app.today)
-            val doneToday = app.today in ds
-            val streak = Habits.streak(h, ds, app.today)
-            Column(
-                Modifier
-                    .padding(end = 8.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (doneToday) t.accentSoft else t.surface)
-                    .clickable { toggleHabit(app, h.id, app.today) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                Text(h.title, fontSize = 14.sp, color = t.text)
-                Row {
-                    Text(dots(n, h.target), color = if (n >= h.target) t.accent else t.muted, fontSize = 11.sp)
-                    if (streak > 0) Text("  ↑$streak", color = t.muted, fontSize = 11.sp, fontFamily = Mono)
-                }
-            }
         }
     }
 }

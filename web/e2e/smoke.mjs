@@ -251,9 +251,49 @@ await shot('habits')
 
 // ---- Today -------------------------------------------------------------------------
 await keys('1')
-check('today shows entries', (await page.$$('.block')).length >= 2 && (await page.$$('.irow')).length >= 1)
-check('today shows habit', (await page.textContent('.habit-summary'))?.includes('Gym'))
+// Today lists entries (now / next card, later today, earlier collapsed) instead of a grid
+{
+  const earlierRow = await page.$('.fold-row:has-text("Earlier")')
+  const earlier = Number((await earlierRow?.textContent())?.match(/\((\d+)\)/)?.[1] ?? 0)
+  const timed = (await page.$$('.now-line-row')).length + (await page.$$('.irow.timed')).length + earlier
+  check('today shows entries', timed >= 2 && (await page.$$('.irow:not(.timed)')).length >= 1, `timed ${timed}`)
+  check('today has no hour grid', !(await page.$('.grid')))
+}
+check('today shows habit', (await page.textContent('.habit-chips'))?.includes('Gym'))
+{
+  const chip = '.habit-chip:has-text("Gym")'
+  const before = await page.$eval(chip, (e) => e.classList.contains('logged'))
+  await page.click(chip)
+  const after = await page.$eval(chip, (e) => e.classList.contains('logged'))
+  check('habit chip logs today', before !== after)
+  await page.click(chip)
+}
 await shot('today')
+
+// ---- Shop ----------------------------------------------------------------------------
+await keys('5', 'o')
+for (const t of ['2 milk #dairy', 'bananas #produce', 'bread']) {
+  await type(t)
+  await keys('Enter')
+}
+await keys('Escape')
+const shopTitles = () => texts('.srow .title')
+check('shop groups by aisle', (await texts('.shop .section')).join('|') === 'Dairy|Produce|Other', (await texts('.shop .section')).join('|'))
+check('quantity shown', (await page.textContent('.srow:has-text("Milk") .shop-qty')) === '2')
+await keys('g', 'g', 'x')
+check('x puts it in the cart, cursor stays', (await texts('.srow.done .title')).join() === 'Milk' && (await page.textContent('.srow.cursor .title')) === 'Bananas')
+await keys('C')
+check('C clears the cart', !(await shopTitles()).includes('Milk'))
+await keys('o')
+await type('3 mi')
+check('bought items are suggested', (await page.textContent('.suggestion.first'))?.startsWith('Milk'))
+await keys('Tab', 'Enter', 'Escape')
+check('Tab takes the suggestion, keeps typed quantity and aisle', (await page.textContent('.shop .section')) === 'Dairy' && (await page.textContent('.srow:has-text("Milk") .shop-qty')) === '3')
+await keys('o')
+await type('bread')
+await keys('Enter', 'Escape')
+check('no duplicates', (await shopTitles()).filter((t) => t === 'Bread').length === 1)
+await shot('shop')
 
 // ---- Reminders: an entry that started 2 min ago with "@0" fires right away ------
 await keys(':')

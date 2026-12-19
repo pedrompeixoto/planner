@@ -11,6 +11,7 @@ import app.planner.core.Rec
 import app.planner.core.RecordType
 import app.planner.core.Reminder
 import app.planner.core.Setting
+import app.planner.core.ShopItem
 import app.planner.core.Task
 import app.planner.core.uuidv7
 import app.planner.core.wins
@@ -38,6 +39,7 @@ data class Snapshot(
     val habitLogs: Map<String, HabitLog> = emptyMap(),
     val reminders: Map<String, Reminder> = emptyMap(),
     val settings: Map<String, Setting> = emptyMap(),
+    val shopItems: Map<String, ShopItem> = emptyMap(),
 ) {
     fun get(type: String, id: String): Rec? = when (type) {
         RecordType.TASK -> tasks[id]
@@ -47,6 +49,7 @@ data class Snapshot(
         RecordType.HABIT_LOG -> habitLogs[id]
         RecordType.REMINDER -> reminders[id]
         RecordType.SETTING -> settings[id]
+        RecordType.SHOP_ITEM -> shopItems[id]
         else -> null
     }
 
@@ -62,7 +65,7 @@ data class Snapshot(
         return Snapshot(
             upd(tasks, Task::class.java), upd(agenda, AgendaItem::class.java), upd(occurrences, Occurrence::class.java),
             upd(habits, Habit::class.java), upd(habitLogs, HabitLog::class.java), upd(reminders, Reminder::class.java),
-            upd(settings, Setting::class.java),
+            upd(settings, Setting::class.java), upd(shopItems, ShopItem::class.java),
         )
     }
 

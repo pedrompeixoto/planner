@@ -18,6 +18,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.res.painterResource
+import app.planner.R
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ModalBottomSheet
@@ -25,7 +31,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,18 +66,29 @@ fun HabitsScreen(app: AppState) {
     var showArchived by remember { mutableStateOf(false) }
     val days = (0L until 7L).map { Dates.addDays(week, it) }
     val habits = snap.habits.values.filter { !it.deleted && it.archived == showArchived }.sortedBy { it.sortKey }
+    val archivedCount = snap.habits.values.count { !it.deleted && it.archived }
+    var menu by remember { mutableStateOf(false) }
     val dates = remember(snap.habitLogs) {
         snap.habitLogs.values.filter { !it.deleted }.groupBy({ it.habitId }, { it.date }).mapValues { it.value.toSet() }
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { week = Dates.addDays(week, -7) }) { Text("‹", fontSize = 20.sp) }
+            IconButton(onClick = { week = Dates.addDays(week, -7) }) { Icon(painterResource(R.drawable.ic_chevron_left), "Previous week", tint = t.muted) }
             Text(
                 "Week of " + Dates.parse(week).let { "${it.dayOfMonth} ${it.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())}" },
                 Modifier.weight(1f), fontWeight = FontWeight.Medium,
             )
-            if (week != Dates.startOfWeek(app.today)) TextButton(onClick = { week = Dates.startOfWeek(app.today) }) { Text("This week") }
-            TextButton(onClick = { week = Dates.addDays(week, 7) }) { Text("›", fontSize = 20.sp) }
+            if (week != Dates.startOfWeek(app.today)) TextButton(onClick = { week = Dates.startOfWeek(app.today) }) { Text("This week", color = t.text) }
+            IconButton(onClick = { week = Dates.addDays(week, 7) }) { Icon(painterResource(R.drawable.ic_chevron_right), "Next week", tint = t.muted) }
+            if (archivedCount > 0 || showArchived) Box {
+                IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more), "More", tint = t.muted) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = t.surface) {
+                    DropdownMenuItem(
+                        text = { Text(if (showArchived) "Show active" else "Show archived ($archivedCount)") },
+                        onClick = { showArchived = !showArchived; menu = false },
+                    )
+                }
+            }
         }
         // day letters over full-width columns, the same columns as each habit's cells
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 4.dp)) {
@@ -97,13 +116,23 @@ fun HabitsScreen(app: AppState) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(h.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(dots(n, h.target) + if (h.period == "month") " /mo" else "", color = if (n >= h.target) t.accent else t.muted, fontSize = 12.sp)
-                        if (streak > 0) Text("  ↑$streak", color = t.muted, fontSize = 12.sp, fontFamily = Mono)
+                        // up to 7 a dot each; more (monthly targets) as a count with a thin bar
+                        if (h.target <= 7) Text(dots(n, h.target) + "  ", color = t.done, fontSize = 12.sp)
+                        else Box(Modifier.padding(end = 8.dp).width(48.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(t.border)) {
+                            Box(Modifier.fillMaxWidth(minOf(1f, n / h.target.toFloat())).height(4.dp).background(t.done))
+                        }
+                        Text(
+                            "$n/${h.target}" + if (h.period == "month") " this month" else "",
+                            color = if (n >= h.target) t.done else t.muted, fontSize = 12.sp, fontFamily = Mono,
+                        )
+                        if (streak > 1) Text("  ↑$streak", color = t.muted, fontSize = 12.sp, fontFamily = Mono)
+                        Icon(painterResource(R.drawable.ic_chevron_right), "Edit", tint = t.muted, modifier = Modifier.padding(start = 4.dp).size(16.dp))
                     }
                     // … the week's cells edge to edge below
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                         days.forEach { d ->
                             val on = d in ds
+                            val future = d > app.today
                             Box(
                                 Modifier.weight(1f).height(44.dp).clickable(enabled = d <= app.today) { toggleHabit(app, h.id, d) },
                                 contentAlignment = Alignment.Center,
@@ -113,18 +142,19 @@ fun HabitsScreen(app: AppState) {
                                         .fillMaxWidth()
                                         .padding(horizontal = 4.dp)
                                         .height(32.dp)
+                                        .alpha(if (future) 0.5f else 1f)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(if (on) t.accent else t.surface)
-                                        .border(1.dp, if (d == app.today) t.accent else t.border, RoundedCornerShape(8.dp)),
+                                        .background(if (on) t.done else t.surface)
+                                        // missed days get a visible edge, days still to come none: they look different
+                                        .border(
+                                            1.dp,
+                                            when { d == app.today -> t.accent; future -> androidx.compose.ui.graphics.Color.Transparent; else -> t.borderStrong },
+                                            RoundedCornerShape(8.dp),
+                                        ),
                                 )
                             }
                         }
                     }
-                }
-            }
-            item(key = "archived-toggle") {
-                TextButton(onClick = { showArchived = !showArchived }, modifier = Modifier.padding(start = 8.dp)) {
-                    Text(if (showArchived) "Show active" else "Show archived", fontSize = 12.sp)
                 }
             }
         }
@@ -139,17 +169,22 @@ private fun HabitSheet(app: AppState, h: Habit, onClose: () -> Unit) {
     var title by remember { mutableStateOf(h.title) }
     var target by remember { mutableStateOf(h.target.toString()) }
     var period by remember { mutableStateOf(h.period) }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     fun save(extra: (Habit) -> Habit = { it }) {
         onClose()
-        val next = extra(h.copy(title = title.trim().ifEmpty { h.title }, target = target.toIntOrNull()?.coerceIn(1, 31) ?: h.target, period = period))
+        // an out-of-range target keeps the old one (the field says so while it's open)
+        val next = extra(h.copy(title = title.trim().ifEmpty { h.title }, target = target.toIntOrNull()?.takeIf { it in 1..31 } ?: h.target, period = period))
         if (next != h) app.repo.commit(listOf(next), "saved")
     }
     ModalBottomSheet(onDismissRequest = { save() }, sheetState = sheet, containerColor = t.surface) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Habit") }, singleLine = true)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(target, { target = it.filter(Char::isDigit) }, Modifier.width(100.dp), label = { Text("Target") }, singleLine = true)
+                val targetBad = target.toIntOrNull()?.let { it !in 1..31 } ?: true
+                OutlinedTextField(
+                    target, { target = it.filter(Char::isDigit).take(3) }, Modifier.width(110.dp), label = { Text("Target") }, singleLine = true,
+                    isError = targetBad, supportingText = if (targetBad) ({ Text("1–31") }) else null,
+                )
                 Text("times per", color = t.muted)
                 FilterChip(period == "week", { period = "week" }, { Text("week") })
                 FilterChip(period == "month", { period = "month" }, { Text("month") })

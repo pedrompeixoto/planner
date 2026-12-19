@@ -1,0 +1,265 @@
+import {
+  checkOut,
+  clearCart,
+  describeShopInput,
+  parseShopInput,
+  removeFromShopList,
+  renameShopItem,
+  shopAisles,
+  shopItemId,
+  shopView,
+  suggestShopItems,
+  toggleCart,
+  uncheckAll,
+  type ShopItem,
+} from '@planner/shared'
+import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { store } from '../core/app'
+import { useCommands } from '../ui/commands'
+import { InlineEdit } from '../ui/InlineEdit'
+import { useScreenKeys, type ListApi } from '../ui/list'
+import { RowMenu, type MenuItem } from '../ui/RowMenu'
+import { addShopText } from '../ui/shop-actions'
+import { askText, editor, flash, setEditor, setQuickPreview } from '../ui/state'
+
+const ADD_KEY = 'shop:new'
+
+export function Shop() {
+  const all = () => store.map('shopItem').values()
+  const view = createMemo(() => shopView(all()))
+  /** cursor order: to buy (aisle by aisle), then the cart */
+  const rows = createMemo(() => [...view().aisles.flatMap((a) => a.items), ...view().cart])
+  const [cursorId, setCursorId] = createSignal<string | null>(null)
+  const cursor = createMemo(() => Math.max(0, rows().findIndex((r) => r.id === cursorId())))
+  const cur = (): ShopItem | undefined => rows()[cursor()]
+  const [flashId, setFlashId] = createSignal<string | null>(null)
+  let flashTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(flashTimer))
+
+  // ---- adding ------------------------------------------------------------------------
+  const [typed, setTyped] = createSignal('')
+  const suggestions = createMemo(() => (editor()?.key === ADD_KEY ? suggestShopItems(all(), typed()) : []))
+  const preview = (text: string) => {
+    setTyped(text)
+    const line = describeShopInput(text, store.peek('shopItem', shopItemId(parseShopInput(text).title)))
+    setQuickPreview(line ? { parts: [line], problems: [] } : null)
+  }
+  const added = (id: string | null) => {
+    if (!id) return
+    setCursorId(id)
+    setFlashId(id)
+    clearTimeout(flashTimer)
+    flashTimer = setTimeout(() => setFlashId(null), 900)
+  }
+  /** Typed quantity / aisle carried over to a picked suggestion ("2 mi" + Milk → "2 Milk"). */
+  const withSuggestion = (text: string, it: ShopItem) => {
+    const p = parseShopInput(text)
+    return [p.quantity, it.title, p.aisle ? '#' + p.aisle.replace(/ /g, '-') : null].filter(Boolean).join(' ')
+  }
+  function openAdd() {
+    setTyped('')
+    setEditor({
+      key: ADD_KEY,
+      text: '',
+      caret: 'end',
+      again: true,
+      placeholder: 'Add to the list — try 2 milk #dairy  (Tab takes the first suggestion)',
+      onInput: preview,
+      complete: (t) => {
+        const s = suggestions()[0]
+        return s ? withSuggestion(t, s) : null
+      },
+      save: (t) => {
+        added(addShopText(t))
+        setTyped('')
+        setQuickPreview(null)
+      },
+      cancel: () => setQuickPreview(null),
+    })
+  }
+
+  // ---- item actions --------------------------------------------------------------------
+  const write = (drafts: Parameters<typeof store.commit>[0], label: string) => store.commit(drafts, label)
+  /** Ticked items move (into the cart / back up): the cursor stays in place, on the next item. */
+  const keepCursorAt = (i: number) => {
+    const rs = rows()
+    if (rs.length) setCursorId(rs[Math.min(i, rs.length - 1)]!.id)
+  }
+  const toggle = (it: ShopItem) => {
+    const i = rows().findIndex((r) => r.id === it.id)
+    write([toggleCart(it, Date.now())], it.inCart ? 'back on the list' : 'in the cart')
+    keepCursorAt(i)
+  }
+  const remove = (it: ShopItem) => {
+    write([removeFromShopList(it)], 'remove from list')
+    flash(`Removed ${it.title} (u to undo)`)
+  }
+  const forget = (it: ShopItem) => {
+    write([{ ...it, deleted: true }], 'forget item')
+    flash(`Forgot ${it.title}: no more suggestions for it (u to undo)`)
+  }
+  const bought = (it: ShopItem) => write([checkOut(it)], 'bought')
+  async function setField(it: ShopItem, field: 'quantity' | 'aisle' | 'note') {
+    const label = { quantity: 'Quantity:', aisle: `Aisle (${shopAisles(all()).join(', ') || 'e.g. Dairy'}):`, note: 'Note:' }[field]
+    const v = await askText(label, it[field])
+    if (v === null) return
+    const x = store.peek('shopItem', it.id)
+    if (x && v.trim() !== x[field]) write([{ ...x, [field]: v.trim() }], field)
+  }
+  function rename(it: ShopItem, title: string) {
+    const drafts = renameShopItem(it, title, store.peek('shopItem', shopItemId(title)))
+    if (!drafts.length) return
+    write(drafts, 'rename')
+    setCursorId(drafts[0]!.id)
+  }
+  const clear = () => {
+    const d = clearCart(all())
+    if (!d.length) return flash('The cart is empty')
+    write(d, 'clear cart')
+    flash(`Cleared ${d.length} from the cart (u to undo)`)
+  }
+  const uncheck = () => {
+    const d = uncheckAll(all())
+    if (d.length) write(d, 'uncheck all')
+  }
+
+  const api: ListApi = {
+    len: () => rows().length,
+    cursor,
+    setCursor: (i) => rows()[i] && setCursorId(rows()[i]!.id),
+    titleAt: (i) => rows()[i]?.title ?? '',
+    toggle: (count) => {
+      const rs = rows().slice(cursor(), cursor() + count)
+      if (!rs.length) return
+      const i = cursor()
+      write(rs.map((r) => toggleCart(r, Date.now())), 'cart')
+      keepCursorAt(i)
+    },
+    openBelow: openAdd,
+    openAbove: openAdd,
+    edit: (caret) => {
+      const it = cur()
+      if (!it) return
+      setEditor({ key: it.id, text: it.title, caret, save: (t) => rename(it, t) })
+    },
+    details: () => cur() && void setField(cur()!, 'note'),
+    remove: (count) => {
+      const rs = rows().slice(cursor(), cursor() + count)
+      if (!rs.length) return
+      const i = cursor()
+      write(rs.map(removeFromShopList), 'remove from list')
+      keepCursorAt(i)
+      flash(`Removed ${rs.length === 1 ? rs[0]!.title : `${rs.length} items`} (u to undo)`)
+    },
+  }
+  useScreenKeys('shop', api, [
+    { keys: '#', desc: 'Set aisle', group: 'Shop', run: () => cur() && void setField(cur()!, 'aisle') },
+    { keys: 'q', desc: 'Set quantity', group: 'Shop', run: () => cur() && void setField(cur()!, 'quantity') },
+    { keys: 'C', desc: 'Clear the cart (bought)', group: 'Shop', run: clear },
+  ])
+  useCommands({
+    forget: () => cur() && forget(cur()!),
+    uncheck: uncheck,
+  })
+
+  const menu = (it: ShopItem): MenuItem[] => [
+    { label: it.inCart ? 'Back on the list' : 'In the cart', hint: 'x', run: () => toggle(it) },
+    { label: 'Quantity…', hint: 'q', run: () => void setField(it, 'quantity') },
+    { label: 'Aisle…', hint: '#', run: () => void setField(it, 'aisle') },
+    { label: 'Note…', hint: '⏎', run: () => void setField(it, 'note') },
+    ...(it.inCart ? [{ label: 'Bought', run: () => bought(it) }] : []),
+    { label: 'Remove from list', hint: 'dd', run: () => remove(it) },
+    { label: 'Forget item', hint: ':forget', danger: true, run: () => forget(it) },
+  ]
+
+  const Row = (p: { it: ShopItem }) => (
+    <div
+      class="irow srow"
+      classList={{ cursor: cur()?.id === p.it.id, done: p.it.inCart, flash: flashId() === p.it.id }}
+      onClick={() => setCursorId(p.it.id)}
+    >
+      <span
+        class="check round"
+        classList={{ on: p.it.inCart }}
+        onClick={(e) => {
+          e.stopPropagation()
+          toggle(p.it)
+        }}
+      />
+      <Show when={editor()?.key === p.it.id} fallback={<span class="title">{p.it.title}</span>}>
+        <InlineEdit editor={editor()!} />
+      </Show>
+      <Show when={p.it.note}>
+        <span class="shop-note">{p.it.note}</span>
+      </Show>
+      <span class="shop-qty">{p.it.quantity}</span>
+      <RowMenu items={menu(p.it)} onOpen={() => setCursorId(p.it.id)} />
+    </div>
+  )
+
+  return (
+    <div class="today-col shop">
+      <header class="screen-head">
+        <h1>Shop</h1>
+        <span class="muted">{view().toBuy ? `${view().toBuy} to buy` : 'Nothing to buy'}</span>
+      </header>
+      <Show
+        when={editor()?.key === ADD_KEY}
+        fallback={
+          <button class="add-row" onClick={openAdd}>
+            + Add item <kbd>o</kbd>
+          </button>
+        }
+      >
+        <div class="irow shop-add">
+          <InlineEdit editor={editor()!} />
+        </div>
+        <Show when={suggestions().length}>
+          <div class="suggestions">
+            <For each={suggestions()}>
+              {(s, k) => (
+                <button
+                  classList={{ suggestion: true, first: k() === 0 }}
+                  onPointerDown={(e) => e.preventDefault() /* keep the field focused */}
+                  onClick={() => {
+                    added(addShopText(withSuggestion(typed(), s)))
+                    openAdd()
+                  }}
+                >
+                  {s.title}
+                  <span class="muted">{[s.quantity, s.aisle].filter(Boolean).join(' · ')}</span>
+                  <Show when={k() === 0}>
+                    <kbd>Tab</kbd>
+                  </Show>
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
+      </Show>
+      <Show when={!rows().length && editor()?.key !== ADD_KEY}>
+        <div class="empty">
+          The list is empty. <kbd>o</kbd> adds an item: <code>2 milk</code>, <code>500g flour</code>, <code>batteries #hardware</code>. What
+          you've bought before is suggested as you type.
+        </div>
+      </Show>
+      <For each={view().aisles}>
+        {(a) => (
+          <>
+            <h3 class="section">{a.name || 'Other'}</h3>
+            <For each={a.items}>{(it) => <Row it={it} />}</For>
+          </>
+        )}
+      </For>
+      <Show when={view().cart.length}>
+        <h3 class="section cart-head">
+          In the cart ({view().cart.length})
+          <button class="head-link" onClick={clear} title="Bought: take them off the list (C)">
+            Clear <kbd>C</kbd>
+          </button>
+        </h3>
+        <For each={view().cart}>{(it) => <Row it={it} />}</For>
+      </Show>
+    </div>
+  )
+}

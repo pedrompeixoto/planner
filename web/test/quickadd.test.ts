@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatRepeat, parseQuickAdd, parseRepeat, parseReminder } from '../src/domain/quickadd'
+import { describeQuickAdd, describeRepeat, formatRepeat, parseQuickAdd, parseRepeat, parseReminder } from '../src/domain/quickadd'
 
 const D = '2026-12-14' // a Monday
 
@@ -48,5 +48,28 @@ describe('repeat spec', () => {
     expect(parseReminder('0')).toEqual({ offsetMinutes: 0, atTime: null })
     expect(parseReminder('9')).toEqual({ offsetMinutes: null, atTime: '09:00' })
     expect(parseReminder('x')).toBe(null)
+  })
+})
+
+// Same cases as android/.../core/QuickAddDescribeTest.kt
+describe('describeQuickAdd', () => {
+  const d = (s: string) => describeQuickAdd(s, '2026-12-14')
+  it('plain titles describe nothing', () => {
+    expect(d('Call mum')).toEqual({ parts: [], problems: [] })
+  })
+  it('time, reminder, repeat, rollover', () => {
+    expect(d('9:30-10:30 Call @-10 *mon,wed !r').parts).toEqual(['🕘 09:30–10:30', '🔔 10 min before', '↻ every Mon, Wed', 'rolls over'])
+    expect(d('14:00 Dentist @0').parts).toEqual(['🕘 14:00–15:00', '🔔 at start'])
+    expect(d('Pay rent @9:30 *monthly !nr').parts).toEqual(['🔔 at 09:30', '↻ monthly', "doesn't roll over"])
+    expect(d('Standup *weekdays @-60').parts).toEqual(['🔔 1 h before', '↻ weekdays'])
+    expect(d('Swim *2w thu').parts).toEqual(['↻ every 2 weeks on Thu'])
+    expect(d('Stretch *daily').parts).toEqual(['↻ every day'])
+    expect(describeRepeat(parseRepeat('daily x10', '2026-12-14')!)).toBe('every day ×10')
+    expect(describeRepeat(parseRepeat('monthly nth until 2027-06-30', '2026-12-14')!)).toBe('monthly (same weekday) until 2027-06-30')
+  })
+  it('codes it cannot read are problems and stay in the title', () => {
+    expect(d('Call @-1x').problems).toEqual(["can't read '@-1x'"])
+    expect(d('Gym *someday').problems).toEqual(["can't read '*someday'"])
+    expect(d('Gym !x').problems).toEqual(["can't read '!x'"])
   })
 })

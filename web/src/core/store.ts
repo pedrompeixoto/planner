@@ -3,7 +3,7 @@
 // Solid tracks one version signal per record type: a write bumps it and every
 // memo over that type recomputes (cheap: a few thousand records at most).
 
-import { RECORD_TYPES, wins, type AnyRecord, type RecordByType, type RecordType } from '@planner/shared'
+import { isRecordType, RECORD_TYPES, wins, type AnyRecord, type RecordByType, type RecordType } from '@planner/shared'
 import { batch, createSignal, type Accessor, type Setter } from 'solid-js'
 import { now } from './clock'
 import type { PlannerDB } from './idb'
@@ -50,7 +50,8 @@ export class Store {
   async load(): Promise<void> {
     const [records, outbox] = await Promise.all([this.db.records.toArray(), this.db.outbox.toArray()])
     batch(() => {
-      for (const r of records) this.rawMap(r.type).set(r.id, r)
+      // a record of a type this version doesn't know (written by a newer one) is left alone
+      for (const r of records) if (isRecordType(r.type)) this.rawMap(r.type).set(r.id, r)
       for (const o of outbox) this.outbox.add(o.key)
       for (const t of RECORD_TYPES) this.sigs[t][1](0)
     })
@@ -199,6 +200,8 @@ export class Store {
     let n = 0
     batch(() => {
       for (const r of records) {
+        // from a newer app version: skip it rather than fail the whole pull
+        if (!isRecordType(r.type)) continue
         const local = this.peek(r.type, r.id)
         if (!wins(r, local)) continue
         this.put(r)

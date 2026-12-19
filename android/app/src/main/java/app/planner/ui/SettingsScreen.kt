@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -34,7 +36,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.planner.core.Setting
@@ -53,7 +54,7 @@ fun SettingsScreen(app: AppState) {
     val error by app.sync.error.collectAsState()
     val prefs = app.repo.prefs
     var url by remember { mutableStateOf(prefs.serverUrl) }
-    var token by remember { mutableStateOf(prefs.token) }
+    val token = rememberTextFieldState(prefs.token)
     var reminders by remember { mutableStateOf(prefs.reminders) }
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) app.message("Notifications are off for Planner")
@@ -72,12 +73,11 @@ fun SettingsScreen(app: AppState) {
         OutlinedTextField(url, { url = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Server URL") },
             placeholder = { Text("https://planner-sync.example.workers.dev") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-        OutlinedTextField(token, { token = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Token") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation())
+        OutlinedSecureTextField(token, Modifier.fillMaxWidth(), label = { Text("Token") })
         Row(verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = {
                 prefs.serverUrl = url.trimEnd('/')
-                prefs.token = token
+                prefs.token = token.text.toString().trim()
                 app.scope.launch { if (app.sync.syncNow()) app.message("Synced") }
             }) { Text("Save & sync") }
             Spacer(Modifier.width(12.dp))

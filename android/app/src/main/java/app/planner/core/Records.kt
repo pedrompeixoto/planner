@@ -22,7 +22,8 @@ object RecordType {
     const val HABIT_LOG = "habitLog"
     const val REMINDER = "reminder"
     const val SETTING = "setting"
-    val ALL = listOf(TASK, AGENDA, OCCURRENCE, HABIT, HABIT_LOG, REMINDER, SETTING)
+    const val SHOP_ITEM = "shopItem"
+    val ALL = listOf(TASK, AGENDA, OCCURRENCE, HABIT, HABIT_LOG, REMINDER, SETTING, SHOP_ITEM)
 }
 
 sealed interface Rec {
@@ -167,6 +168,29 @@ data class Setting(
     override val deleted: Boolean = false,
     val value: JsonElement = JsonNull,
     override val type: String = RecordType.SETTING,
+) : Rec {
+    override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
+    override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
+}
+
+/** One thing to buy; the id is the normalised name (`shop:milk`), see Shop.kt. */
+@Serializable
+data class ShopItem(
+    override val id: String,
+    override val updatedAt: Long = 0,
+    override val deviceId: String = "",
+    override val deleted: Boolean = false,
+    val title: String,
+    val quantity: String = "",
+    val aisle: String = "",
+    val note: String = "",
+    val onList: Boolean = true,
+    val inCart: Boolean = false,
+    val cartedAt: Long? = null,
+    val timesBought: Int = 0,
+    val addedAt: Long = 0,
+    val createdAt: Long = 0,
+    override val type: String = RecordType.SHOP_ITEM,
 ) : Rec {
     override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
     override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)

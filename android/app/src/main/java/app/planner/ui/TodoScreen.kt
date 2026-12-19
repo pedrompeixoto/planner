@@ -22,6 +22,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.draw.rotate
+import app.planner.R
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -30,7 +37,8 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -92,6 +100,14 @@ fun TodoScreen(app: AppState) {
     val fullTree = remember(snap.tasks) { Tree.build(snap.tasks.values, emptySet()) { true } }
     val found = remember(fullTree, app.query, app.searching) { if (app.searching) Search.todo(fullTree, app.query) else null }
     val rows = found?.rows ?: tree.rows
+    /** done before today: hidden unless "Show older completed" */
+    val olderDone = remember(snap.tasks, dayStart) { snap.tasks.values.count { !it.deleted && it.done && (it.completedAt ?: 0) < dayStart } }
+    /** todo id → where it's scheduled in the agenda (the earliest open entry linked to it) */
+    val scheduled = remember(snap.agenda) {
+        snap.agenda.values.filter { it.taskId != null && !it.deleted && !it.done && it.repeat == null }
+            .groupBy { it.taskId!! }.mapValues { (_, xs) -> xs.minBy { it.date } }
+    }
+    var menu by remember { mutableStateOf(false) }
     val rowsNow by rememberUpdatedState(rows)
     var editing by remember { mutableStateOf<String?>(null) }
     var lastOpened by remember { mutableStateOf<String?>(null) }
@@ -215,11 +231,23 @@ fun TodoScreen(app: AppState) {
             color = t.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         ) else Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${rows.count { !it.task.done }} open", color = t.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = { showDone = !showDone }) { Text(if (showDone) "Hide completed" else "Show completed", fontSize = 12.sp) }
-            TextButton(onClick = {
-                folded = if (folded.isEmpty()) tree.children.keys.filter { it.isNotEmpty() }.toSet() else emptySet()
-                app.repo.prefs.folded = folded
-            }) { Text(if (folded.isEmpty()) "Fold all" else "Unfold all", fontSize = 12.sp) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more), "More", tint = t.muted) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = t.surface) {
+                    if (olderDone > 0 || showDone) DropdownMenuItem(
+                        text = { Text(if (showDone) "Hide older completed" else "Show older completed ($olderDone)") },
+                        onClick = { showDone = !showDone; menu = false },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (folded.isEmpty()) "Fold all" else "Unfold all") },
+                        onClick = {
+                            folded = if (folded.isEmpty()) tree.children.keys.filter { it.isNotEmpty() }.toSet() else emptySet()
+                            app.repo.prefs.folded = folded
+                            menu = false
+                        },
+                    )
+                }
+            }
         }
         Box(
             Modifier.weight(1f).pointerInput(tree) {
@@ -261,20 +289,28 @@ fun TodoScreen(app: AppState) {
                 itemsIndexed(rows, key = { _, r -> r.task.id }) { index, row ->
                     val inBlock = dragId != null && index in dragIndex until blockEnd
                     val rowState by rememberUpdatedState(row)
-                    val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
-                        if (v == SwipeToDismissBoxValue.EndToStart) { delete(rowState.task); false }
-                        else if (v == SwipeToDismissBoxValue.StartToEnd) { toggle(rowState.task); false } else false
-                    })
+                    val swipe = rememberSwipeToDismissBoxState()
+                    // a swipe acts but the row stays: act on where it settled, then spring it back.
+                    // (Not in onDismiss: it reads the direction from the offset, which the reset is already moving.)
+                    LaunchedEffect(swipe.settledValue) {
+                        when (swipe.settledValue) {
+                            SwipeToDismissBoxValue.EndToStart -> delete(rowState.task)
+                            SwipeToDismissBoxValue.StartToEnd -> toggle(rowState.task)
+                            SwipeToDismissBoxValue.Settled -> return@LaunchedEffect
+                        }
+                        swipe.reset()
+                    }
                     SwipeToDismissBox(
                         state = swipe,
                         gesturesEnabled = dragId == null,
                         enableDismissFromStartToEnd = true,
+                        onDismiss = {}, // handled above
                         backgroundContent = {
                             val toDone = swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd
                             Box(
-                                Modifier.fillMaxSize().background(if (toDone) t.accentSoft else t.dangerSoft).padding(horizontal = 20.dp),
+                                Modifier.fillMaxSize().background(if (toDone) t.doneSoft else t.dangerSoft).padding(horizontal = 20.dp),
                                 contentAlignment = if (toDone) Alignment.CenterStart else Alignment.CenterEnd,
-                            ) { Text(if (toDone) "✓ done" else "delete", color = if (toDone) t.accent else t.danger) }
+                            ) { Text(if (toDone) "✓ done" else "delete", color = if (toDone) t.done else t.danger) }
                         },
                         modifier = Modifier
                             .zIndex(if (inBlock) 5f else 0f)
@@ -291,6 +327,10 @@ fun TodoScreen(app: AppState) {
                             dragging = inBlock,
                             dim = found != null && row.task.id !in found.matched,
                             highlight = app.highlight == row.task.id,
+                            scheduled = scheduled[row.task.id]?.let { scheduledLabel(it.date, it.rollover, app.today) },
+                            onScheduled = {
+                                scheduled[row.task.id]?.let { a -> app.agendaDate = maxOf(a.date, app.today); app.screen = Screen.AGENDA }
+                            },
                             onTap = { editing = row.task.id; if (found != null) lastOpened = row.task.id },
                             onToggle = { toggle(row.task) },
                             onFold = {
@@ -337,6 +377,8 @@ private fun TodoRow(
     dragging: Boolean,
     dim: Boolean,
     highlight: Boolean,
+    scheduled: Pair<String, Boolean>?,
+    onScheduled: () -> Unit,
     onTap: () -> Unit,
     onToggle: () -> Unit,
     onFold: () -> Unit,
@@ -351,8 +393,11 @@ private fun TodoRow(
             .padding(start = 4.dp + INDENT * row.depth, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(20.dp).clickable(enabled = row.childCount > 0, onClick = onFold), contentAlignment = Alignment.Center) {
-            if (row.childCount > 0) Text(if (row.folded) "▸" else "▾", color = t.muted, fontSize = 14.sp)
+        Box(Modifier.size(32.dp).clickable(enabled = row.childCount > 0, onClick = onFold), contentAlignment = Alignment.Center) {
+            if (row.childCount > 0) Icon(
+                painterResource(R.drawable.ic_chevron_down), if (row.folded) "Unfold" else "Fold", tint = t.muted,
+                modifier = Modifier.size(18.dp).rotate(if (row.folded) -90f else 0f),
+            )
         }
         CheckBox(row.task.done, onToggle)
         Text(
@@ -363,19 +408,27 @@ private fun TodoRow(
             color = if (row.task.done || dim) t.muted else t.text,
             textDecoration = if (row.task.done) TextDecoration.LineThrough else null,
         )
-        if (row.childCount > 0) Text("${row.doneCount}/${row.childCount}", color = t.muted, fontSize = 12.sp, fontFamily = Mono)
-        if (row.task.notes.isNotBlank()) Text("  ≡", color = t.muted, fontSize = 12.sp)
+        scheduled?.let { (label, overdue) ->
+            Text(
+                label, fontSize = 11.sp, color = if (overdue) t.danger else t.muted,
+                modifier = Modifier.padding(start = 6.dp).clip(RoundedCornerShape(50)).background(if (overdue) t.dangerSoft else t.raised)
+                    .clickable(onClick = onScheduled).padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+        if (row.task.notes.isNotBlank()) Icon(painterResource(R.drawable.ic_notes), "Has notes", tint = t.muted, modifier = Modifier.padding(start = 6.dp).size(14.dp))
+        if (row.childCount > 0) Text("  ${row.doneCount}/${row.childCount}", color = t.muted, fontSize = 12.sp, fontFamily = Mono)
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun TaskSheet(app: AppState, task: Task, tree: Tree, onClose: () -> Unit, onDelete: () -> Unit, onAddChild: (String) -> Unit) {
     val t = LocalTokens.current
     var title by remember(task.id) { mutableStateOf(task.title) }
     var notes by remember(task.id) { mutableStateOf(task.notes) }
     var child by remember(task.id) { mutableStateOf("") }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var pickDate by remember(task.id) { mutableStateOf(false) }
+    val sheet = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     fun save() {
         onClose()
         if (title.isNotBlank() && (title.trim() != task.title || notes != task.notes)) {
@@ -399,9 +452,10 @@ private fun TaskSheet(app: AppState, task: Task, tree: Tree, onClose: () -> Unit
                 Button(onClick = { if (child.isNotBlank()) { onAddChild(child.trim()); child = "" } }) { Text("Add") }
             }
             val parent = tree.parentOf[task.id]
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { schedule(app.today) }) { Text("Do today") }
                 OutlinedButton(onClick = { schedule(Dates.addDays(app.today, 1)) }) { Text("Tomorrow") }
+                OutlinedButton(onClick = { pickDate = true }) { Text("Pick date…") }
                 if (!parent.isNullOrEmpty()) OutlinedButton(onClick = {
                     tree.outdent(task.id)?.let { p -> app.repo.commit(listOf(task.copy(parentId = p.parentId, sortKey = p.sortKey)), "outdented") }
                     onClose()
@@ -414,4 +468,13 @@ private fun TaskSheet(app: AppState, task: Task, tree: Tree, onClose: () -> Unit
             }
         }
     }
+    if (pickDate) DateDialog(app.today, onDismiss = { pickDate = false }) { pickDate = false; schedule(it) }
+}
+
+/** When a todo is scheduled in the agenda: "Today", "Tomorrow", "Tue 15", or "overdue" (label, overdue). */
+fun scheduledLabel(date: String, rollover: Boolean, today: String): Pair<String, Boolean> = when {
+    date < today -> if (rollover) "Today" to false else "overdue" to true
+    date == today -> "Today" to false
+    date == Dates.addDays(today, 1) -> "Tomorrow" to false
+    else -> Dates.parse(date).let { it.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault()) + " " + it.dayOfMonth } to false
 }

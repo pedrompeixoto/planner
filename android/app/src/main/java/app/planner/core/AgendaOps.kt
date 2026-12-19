@@ -80,7 +80,7 @@ object AgendaOps {
         val body = patch.copy(date = null)
         if (scope == Scope.ALL) {
             var s = apply(series, body)
-            if (delta != 0L && s.repeat != null) s = s.copy(date = Dates.addDays(series.date, delta), repeat = shiftWeekdays(s.repeat!!, delta))
+            if (delta != 0L && s.repeat != null) s = s.copy(date = Dates.addDays(series.date, delta), repeat = shiftWeekdays(s.repeat, delta))
             out.add(s)
             if (own != null) out.add(clearOverrides(own, patch))
             return out

@@ -57,6 +57,16 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.planner.R
+import app.planner.core.QuickAdd
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.activity.compose.BackHandler
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.GlassStyle
@@ -188,7 +198,7 @@ fun LiquidSelector(
                     .offset { IntOffset(left.value.roundToInt(), 0) }
                     .width(with(density) { (right.value - left.value).coerceAtLeast(0f).toDp() })
                     .fillMaxHeight()
-                    .padding(vertical = 4.dp)
+                    .padding(vertical = 3.dp)
                     .graphicsLayer {
                         alpha = if (selected < 0 && !dragging) 0f else 1f
                         // pressed: the drop swells a little, more upward than sideways
@@ -215,58 +225,140 @@ fun LiquidSelector(
 private val TABS = listOf(
     Screen.TODAY to R.drawable.ic_today, Screen.TODO to R.drawable.ic_todo,
     Screen.AGENDA to R.drawable.ic_agenda, Screen.HABITS to R.drawable.ic_habits,
+    Screen.SHOP to R.drawable.ic_cart,
 )
 
 /**
- * The floating glass dock: the screen's quick-add field over the tab bar. Content scrolls
- * behind it. With the keyboard up the tab bar steps aside and the field rides the keyboard.
+ * The floating glass dock: the tab bar with a + at its end. + opens the screen's quick-add field
+ * above it (with a preview of what quick-add understood). Content scrolls behind it; scrolling down
+ * slides it away, scrolling up brings it back. With the keyboard up the tab bar steps aside and the
+ * field rides the keyboard.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun GlassDock(app: AppState, haze: HazeState, modifier: Modifier = Modifier) {
     val t = LocalTokens.current
     val imeUp = WindowInsets.isImeVisible
-    // closing the keyboard drops the box of an entry that was being added
-    LaunchedEffect(imeUp) { if (!imeUp) app.draftSlot = null }
+    var wasImeUp by remember { mutableStateOf(false) }
+    // the keyboard going away closes the field, and drops the box of an entry that was being added
+    LaunchedEffect(imeUp) {
+        if (!imeUp) {
+            app.draftSlot = null
+            if (wasImeUp) app.addOpen = false
+        }
+        wasImeUp = imeUp
+    }
+    // a tap on an empty slot or "tap to add" hands the field its text: open it
+    LaunchedEffect(app.quickAddPrefill) { if (app.quickAddPrefill != null) { app.addOpen = true; app.dockHidden = false } }
+    LaunchedEffect(app.screen) { app.addOpen = false; app.dockHidden = false }
+    BackHandler(enabled = app.addOpen) { app.addOpen = false; app.draftSlot = null }
+
+    val field: Pair<String, (String) -> Unit>? = when {
+        app.searching -> null
+        app.screen == Screen.TODAY -> "Add for today — try 9:30 Call" to { s -> app.quickAdd(s, app.today) }
+        app.screen == Screen.AGENDA -> {
+            val day = if (app.agendaDate == app.today) "today" else shortDate(app.agendaDate)
+            "Add to $day — try 14:00 Dentist" to { s -> app.quickAdd(s, app.agendaDate) }
+        }
+        app.screen == Screen.TODO -> "Add a task" to { s -> app.addTask(s) }
+        app.screen == Screen.HABITS -> "New habit — e.g. Gym 3/w or Read 10/m" to { s -> app.addHabit(s) }
+        app.screen == Screen.SHOP -> "Add to the list — try 2 milk" to { s -> app.addShop(s) }
+        else -> null
+    }
+    val agendaLike = app.screen == Screen.TODAY || app.screen == Screen.AGENDA
+    var preview by remember(app.screen) { mutableStateOf<QuickAdd.Description?>(null) }
+    var shopText by remember(app.screen) { mutableStateOf("") }
+
+    val density = LocalDensity.current
+    var height by remember { mutableIntStateOf(0) }
+    val hide by animateFloatAsState(if (app.dockHidden && !app.addOpen && !imeUp) 1f else 0f, spring(stiffness = 500f), label = "dock")
     Column(
         modifier
             .fillMaxWidth()
+            .onSizeChanged { height = it.height }
+            .graphicsLayer { translationY = hide * (height + with(density) { 24.dp.toPx() }) }
             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 20.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val field: Pair<String, (String) -> Unit>? = when {
-            app.searching -> null
-            app.screen == Screen.TODAY -> "Add for today — 9:30 Call @-10 !r" to { s -> app.quickAdd(s, app.today); Unit }
-            app.screen == Screen.AGENDA ->
-                "Add to ${dayLabel(app.agendaDate, app.today).substringBefore(" ·")} — 14:00-15:00 Title @-15" to { s -> app.quickAdd(s, app.agendaDate); Unit }
-            app.screen == Screen.TODO -> "Add a task" to { s -> app.addTask(s) }
-            app.screen == Screen.HABITS -> "New habit — e.g. Gym 3/w or Read 10/m" to { s -> app.addHabit(s) }
-            else -> null
-        }
-        if (field != null) key(app.screen) {
+        if (field != null && app.addOpen) key(app.screen) {
+            if (app.screen == Screen.SHOP) ShopSuggestions(app, haze, shopText) { shopText = "" }
+            preview?.takeIf { agendaLike && (it.parts.isNotEmpty() || it.problems.isNotEmpty()) }?.let { p ->
+                Text(
+                    buildAnnotatedString {
+                        append(p.parts.joinToString(" · "))
+                        p.problems.forEach { pr ->
+                            if (length > 0) append(" · ")
+                            withStyle(SpanStyle(color = t.danger)) { append(pr) }
+                        }
+                    },
+                    color = t.text, fontSize = 13.sp, maxLines = 2,
+                    modifier = Modifier.glass(haze, 14.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
             QuickAddBar(
                 field.first,
                 modifier = Modifier.glass(haze, 26.dp),
-                prefill = if (app.screen == Screen.TODAY || app.screen == Screen.AGENDA) app.quickAddPrefill else null,
+                prefill = app.quickAddPrefill,
                 onPrefillTaken = { app.quickAddPrefill = null },
-                onTextChange = { app.draftTextChanged(it) },
+                onTextChange = {
+                    if (agendaLike) app.draftTextChanged(it)
+                    if (app.screen == Screen.SHOP) shopText = it
+                    preview = if (agendaLike && it.isNotBlank()) QuickAdd.describe(it, if (app.screen == Screen.TODAY) app.today else app.agendaDate) else null
+                },
                 onAdd = { field.second(it); app.draftSlot = null },
+                onEmptyDone = { app.addOpen = false },
             )
         }
-        if (!imeUp) {
+        if (!imeUp) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val sel = TABS.indexOfFirst { it.first == app.screen }
             LiquidSelector(
                 count = TABS.size,
                 selected = if (sel < 0) -1 else sel,
                 onSelect = { app.screen = TABS[it].first },
-                modifier = Modifier.fillMaxWidth().height(64.dp).glass(haze, 32.dp).padding(horizontal = 4.dp),
+                modifier = Modifier.weight(1f).height(52.dp).glass(haze, 26.dp).padding(horizontal = 3.dp),
             ) { i, active ->
                 val (s, icon) = TABS[i]
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(painterResource(icon), s.label, tint = if (active) t.accent else t.muted, modifier = Modifier.size(22.dp))
-                    Text(s.label, fontSize = 11.sp, color = if (active) t.text else t.muted)
+                    Icon(painterResource(icon), s.label, tint = if (active) t.accent else t.muted, modifier = Modifier.size(19.dp))
+                    Text(s.label, fontSize = 10.sp, lineHeight = 12.sp, color = if (active) t.text else t.muted)
                 }
+            }
+            if (field != null) Box(
+                Modifier
+                    .size(52.dp)
+                    .glass(haze, 26.dp)
+                    .clickable {
+                        if (app.addOpen) app.addOpen = false
+                        else app.quickAddPrefill = "" // opens the field with the keyboard
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(painterResource(R.drawable.ic_plus), if (app.addOpen) "Close" else field.first.substringBefore(" —"), tint = t.accent,
+                    modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = if (app.addOpen) 45f else 0f })
+            }
+        }
+    }
+}
+
+/**
+ * Scrolling down (content moving up) slides the dock away; scrolling up, or hitting the end of the
+ * list, brings it back. Attach to the screens' container.
+ */
+@Composable
+fun rememberDockScroll(app: AppState): NestedScrollConnection {
+    val threshold = with(LocalDensity.current) { 24.dp.toPx() }
+    return remember(app) {
+        object : NestedScrollConnection {
+            var down = 0f
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                when {
+                    consumed.y < 0 -> { down -= consumed.y; if (down > threshold) app.dockHidden = true }
+                    consumed.y > 0 -> { down = 0f; app.dockHidden = false }
+                    available.y < 0 -> { down = 0f; app.dockHidden = false } // at the end: nothing left to hide for
+                }
+                return Offset.Zero
             }
         }
     }

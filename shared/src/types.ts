@@ -8,6 +8,7 @@ export const RECORD_TYPES = [
   'habitLog',
   'reminder',
   'setting',
+  'shopItem',
 ] as const
 
 export type RecordType = (typeof RECORD_TYPES)[number]
@@ -121,7 +122,29 @@ export interface Setting extends Envelope {
   value: unknown
 }
 
-export type AnyRecord = Task | AgendaItem | Occurrence | Habit | HabitLog | Reminder | Setting
+/** One thing you buy. The id is the normalised name (`shop:milk`), see shop.ts. */
+export interface ShopItem extends Envelope {
+  type: 'shopItem'
+  id: string
+  title: string
+  /** free text: "", "2", "500 g" */
+  quantity: string
+  /** "" = Other */
+  aisle: string
+  note: string
+  /** false = known item, not to buy now (feeds suggestions) */
+  onList: boolean
+  /** ticked in the store; only meaningful while onList */
+  inCart: boolean
+  cartedAt: number | null
+  /** +1 each time it leaves the list from the cart */
+  timesBought: number
+  /** last time it was put on the list; order within an aisle */
+  addedAt: number
+  createdAt: number
+}
+
+export type AnyRecord = Task | AgendaItem | Occurrence | Habit | HabitLog | Reminder | Setting | ShopItem
 
 export interface RecordByType {
   task: Task
@@ -131,6 +154,7 @@ export interface RecordByType {
   habitLog: HabitLog
   reminder: Reminder
   setting: Setting
+  shopItem: ShopItem
 }
 
 export interface SyncRequest {

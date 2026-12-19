@@ -85,6 +85,12 @@ describe('store', () => {
     expect(s.peek('task', 't1')?.title).toBe('newer')
     expect(s.pendingCount).toBe(0)
   })
+  it('skips records of a type it does not know (from a newer app version)', () => {
+    const s = newStore()
+    const future = { type: 'someday', id: 'x', updatedAt: 5, deviceId: 'z', deleted: false } as unknown as AnyRecord
+    expect(s.applyRemote([future, { ...task('t2'), updatedAt: 5, deviceId: 'z' } as Task])).toBe(1)
+    expect(s.peek('task', 't2')).toBeDefined()
+  })
 })
 
 describe('sync client', () => {

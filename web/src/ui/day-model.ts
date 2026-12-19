@@ -32,10 +32,10 @@ import {
   toggleRollover,
 } from './agenda-actions'
 import { matchesWords, queryWords } from '../domain/match'
-import { parseQuickAdd } from '../domain/quickadd'
+import { describeQuickAdd, parseQuickAdd } from '../domain/quickadd'
 import { formatShortDate } from './format'
 import type { ListApi } from './list'
-import { editor, flash, setDetails, setEditor } from './state'
+import { editor, flash, setDetails, setEditor, setQuickPreview } from './state'
 
 export type Section = 'timed' | 'overdue' | 'carried' | 'tasks'
 export interface Entry {
@@ -162,16 +162,25 @@ export function createDayModel(date: Accessor<LocalDate>, setDate?: (d: LocalDat
       key: 'draft',
       text: prefill,
       caret: 'end',
-      onInput: setDraftText,
-      placeholder: '14:00 Title · 14-15:30 · !r !nr · @9:30 @-15 · *daily *mon,wed',
+      onInput: (text) => {
+        setDraftText(text)
+        const p = describeQuickAdd(text, date())
+        setQuickPreview(p.parts.length || p.problems.length ? p : null)
+      },
+      // plain words; the codes are in the ? overlay and the preview teaches them as you type
+      placeholder: date() === today() ? 'Add for today — try 9:30 Call' : `Add to ${formatShortDate(date())} — try 14:00 Dentist`,
       save: (text) => {
         const d = draft()
         setDraft(null)
+        setQuickPreview(null)
         if (!d || !text.trim()) return
         const id = createFromQuickAdd(text, date(), d.after, d.before)
         if (id) focusKey(id)
       },
-      cancel: () => setDraft(null),
+      cancel: () => {
+        setDraft(null)
+        setQuickPreview(null)
+      },
     })
   }
 

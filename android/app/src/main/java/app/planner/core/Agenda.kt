@@ -40,8 +40,8 @@ object Agenda {
         return Instance(
             key = occurrenceId(series.id, originalDate), item = series, originalDate = originalDate,
             occurrence = live, date = live?.date ?: originalDate,
-            start = if (timed) live!!.start else series.start,
-            end = if (timed) live!!.end else series.end,
+            start = if (timed) live.start else series.start,
+            end = if (timed) live.end else series.end,
             title = live?.title ?: series.title, notes = live?.notes ?: series.notes,
             done = live?.done ?: false, completedOn = live?.completedOn, cancelled = live?.cancelled ?: false,
         )
