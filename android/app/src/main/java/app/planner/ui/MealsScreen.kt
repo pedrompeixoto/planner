@@ -282,8 +282,7 @@ private fun RecipesTab(app: AppState) {
         "No recipes yet. Tap + to add one. The plan picks from them at random, at most 3 times each in two weeks: " +
             "5 breakfast recipes and 10 for lunch and dinner fill a whole plan.",
         color = t.muted, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clickable { app.quickAddPrefill = "" }.padding(16.dp),
-    )
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = LocalDockInset.current)) {
+    ) else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = LocalDockInset.current)) {
         items(recipes, key = { it.id }) { r ->
             Row(
                 Modifier.fillMaxWidth().clickable { app.recipeOpen = r.id }.heightIn(min = 54.dp).padding(horizontal = 16.dp),
@@ -366,8 +365,7 @@ private fun HomeTab(app: AppState) {
         "Nothing here yet. Tap + to add what you have: \"1 kg rice\", or just \"salt\". Ingredients you buy land here when you clear the cart, " +
             "and ticking a meal as cooked takes them out. The shopping list only asks for what's missing.",
         color = t.muted, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clickable { app.quickAddPrefill = "" }.padding(16.dp),
-    )
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
+    ) else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
         aisles.forEach { a ->
             item(key = "aisle:" + a.name) { SectionTitle(a.name.ifEmpty { "Other" }) }
             items(a.items, key = { it.id }) { item ->
