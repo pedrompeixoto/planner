@@ -34,6 +34,8 @@ class PlannerApplication : Application() {
         repo = Repo(PlannerDb.open(this), Prefs(this))
         sync = SyncClient(repo) {
             ensureTimeZone()
+            // after a sync, so it never fills over another device's changes; also in the background
+            repo.runWeeklyPlan()
             ReminderScheduler.reschedule(this)
         }
         appScope.launch {

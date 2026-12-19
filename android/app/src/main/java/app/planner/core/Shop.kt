@@ -24,7 +24,7 @@ object Shop {
 
     data class Input(val title: String, val quantity: String?, val aisle: String?)
 
-    private val UNITS = listOf("g", "kg", "mg", "ml", "cl", "dl", "l", "lb", "lbs", "oz", "x")
+    private val UNITS = listOf("g", "kg", "mg", "ml", "cl", "dl", "l", "lb", "lbs", "oz", "tbsp", "tsp", "cup", "cups", "x")
     private val QTY = Regex("^(\\d+(?:[.,]\\d+)?)\\s*(${UNITS.joinToString("|")})?\\s+(?=\\S)", RegexOption.IGNORE_CASE)
     private val AISLE = Regex("(?:^|\\s)#([^\\s#]+)")
 
@@ -52,6 +52,26 @@ object Shop {
         val known = existing?.takeIf { !it.deleted }
         return listOf("🛒 " + p.title, p.quantity ?: known?.quantity ?: "", p.aisle ?: known?.aisle ?: "")
             .filter { it.isNotEmpty() }.joinToString(" · ")
+    }
+
+    fun hasNeeds(it: ShopItem) = it.needs.isNotEmpty()
+    /** On the list because you put it there, not only for the meal plan. */
+    fun isOwn(it: ShopItem) = it.own || !hasNeeds(it)
+
+    /** How much to buy: what you typed plus what the planned meals need ("2", "700 g", "2 + 500 g"). */
+    fun quantity(it: ShopItem): String {
+        if (!hasNeeds(it)) return it.quantity
+        return Quantity.add(listOf(ownQuantity(it)) + it.needs.toSortedMap().values.map { n -> Quantity.scale(n.quantity, n.doses) })
+    }
+
+    /** Your own quantity, to edit it: empty when only the meal plan wants the item. */
+    fun ownQuantity(it: ShopItem) = if (isOwn(it)) it.quantity else ""
+
+    /** Sets your own quantity; what the meals need stays on top of it. */
+    fun setOwnQuantity(it: ShopItem, quantity: String) = when {
+        !hasNeeds(it) -> it.copy(quantity = quantity)
+        quantity.isNotEmpty() -> it.copy(quantity = quantity, own = true)
+        else -> it.copy(own = false)
     }
 
     data class Aisle(val name: String, val items: List<ShopItem>)
@@ -108,12 +128,14 @@ object Shop {
         if (p.title.isEmpty()) return AddResult(null, false, id)
         val known = existing?.takeIf { !it.deleted }
         if (known != null && known.onList) {
+            // there only for the meals: now it's yours too, so it stays if the meal changes
+            if (!isOwn(known)) return AddResult(known.copy(own = true, quantity = p.quantity ?: "", aisle = p.aisle ?: known.aisle), true, id)
             val changed = (p.quantity != null && p.quantity != known.quantity) || (p.aisle != null && p.aisle != known.aisle)
             return AddResult(if (changed) known.copy(quantity = p.quantity ?: known.quantity, aisle = p.aisle ?: known.aisle) else null, true, id)
         }
         if (known != null) return AddResult(
             known.copy(title = p.title, quantity = p.quantity ?: known.quantity, aisle = p.aisle ?: known.aisle,
-                onList = true, inCart = false, cartedAt = null, addedAt = now),
+                onList = true, inCart = false, cartedAt = null, addedAt = now, needs = emptyMap(), own = true),
             false, id,
         )
         return AddResult(
@@ -123,8 +145,8 @@ object Shop {
     }
 
     fun toggleCart(it: ShopItem, now: Long) = if (it.inCart) it.copy(inCart = false, cartedAt = null) else it.copy(inCart = true, cartedAt = now)
-    fun remove(it: ShopItem) = it.copy(onList = false, inCart = false, cartedAt = null)
-    fun checkOut(it: ShopItem) = it.copy(onList = false, inCart = false, cartedAt = null, timesBought = it.timesBought + 1)
+    fun remove(it: ShopItem) = it.copy(onList = false, inCart = false, cartedAt = null, needs = emptyMap(), own = true)
+    fun checkOut(it: ShopItem) = it.copy(onList = false, inCart = false, cartedAt = null, timesBought = it.timesBought + 1, needs = emptyMap(), own = true)
 
     private fun inCart(items: Collection<ShopItem>) = items.filter { !it.deleted && it.onList && it.inCart }
     fun clearCart(items: Collection<ShopItem>) = inCart(items).map(::checkOut)
@@ -144,7 +166,7 @@ object Shop {
         return listOf(
             t.copy(
                 title = name,
-                quantity = it.quantity.ifEmpty { t.quantity },
+                quantity = ownQuantity(it).ifEmpty { t.quantity },
                 aisle = it.aisle.ifEmpty { t.aisle },
                 note = it.note.ifEmpty { t.note },
                 onList = it.onList || t.onList,
@@ -153,6 +175,8 @@ object Shop {
                 timesBought = it.timesBought + t.timesBought,
                 addedAt = if (fromIt) it.addedAt else t.addedAt,
                 createdAt = minOf(it.createdAt, t.createdAt),
+                needs = t.needs + it.needs,
+                own = (it.onList && isOwn(it)) || (t.onList && isOwn(t)) || !(hasNeeds(it) || hasNeeds(t)),
             ),
             gone,
         )

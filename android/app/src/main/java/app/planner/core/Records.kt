@@ -23,7 +23,9 @@ object RecordType {
     const val REMINDER = "reminder"
     const val SETTING = "setting"
     const val SHOP_ITEM = "shopItem"
-    val ALL = listOf(TASK, AGENDA, OCCURRENCE, HABIT, HABIT_LOG, REMINDER, SETTING, SHOP_ITEM)
+    const val RECIPE = "recipe"
+    const val MEAL = "meal"
+    val ALL = listOf(TASK, AGENDA, OCCURRENCE, HABIT, HABIT_LOG, REMINDER, SETTING, SHOP_ITEM, RECIPE, MEAL)
 }
 
 sealed interface Rec {
@@ -190,7 +192,60 @@ data class ShopItem(
     val timesBought: Int = 0,
     val addedAt: Long = 0,
     val createdAt: Long = 0,
+    /** what the meal plan wants of it and isn't bought yet, by meal id */
+    val needs: Map<String, ShopNeed> = emptyMap(),
+    /** you put it on the list yourself, so `quantity` counts too; false = there only for `needs` */
+    val own: Boolean = true,
     override val type: String = RecordType.SHOP_ITEM,
+) : Rec {
+    override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
+    override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
+}
+
+/** `quantity` is for one dose. */
+@Serializable
+data class ShopNeed(val quantity: String = "", val doses: Int = 1)
+
+@Serializable
+data class Recipe(
+    override val id: String,
+    override val updatedAt: Long = 0,
+    override val deviceId: String = "",
+    override val deleted: Boolean = false,
+    val title: String,
+    /** the meals it suits: breakfast | lunch | dinner */
+    val slots: List<String> = emptyList(),
+    /** for one dose, one per line, typed like shopping items: "500g flour #baking" */
+    val ingredients: String = "",
+    val steps: String = "",
+    val createdAt: Long = 0,
+    override val type: String = RecordType.RECIPE,
+) : Rec {
+    override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
+    override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
+}
+
+@Serializable
+data class Listed(val recipeId: String, val doses: Int)
+
+/** One meal of the plan (`meal:2026-12-21:dinner`); none, or a tombstone, = still empty. See Meals.kt. */
+@Serializable
+data class Meal(
+    override val id: String,
+    override val updatedAt: Long = 0,
+    override val deviceId: String = "",
+    override val deleted: Boolean = false,
+    val date: String,
+    val slot: String,
+    val kind: String = "cook", // cook | leftovers | out
+    val recipeId: String? = null,
+    val title: String = "",
+    val note: String = "",
+    /** you picked the recipe yourself: Regenerate keeps it */
+    val chosen: Boolean = false,
+    /** what this meal has put on the shopping list so far */
+    val listed: Listed? = null,
+    override val type: String = RecordType.MEAL,
 ) : Rec {
     override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)
     override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)

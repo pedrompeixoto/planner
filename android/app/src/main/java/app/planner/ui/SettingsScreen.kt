@@ -1,5 +1,8 @@
 package app.planner.ui
 
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.Box
 import android.Manifest
 import android.app.AlarmManager
 import android.content.Intent
@@ -107,6 +110,20 @@ fun SettingsScreen(app: AppState) {
             OutlinedButton(onClick = { setting("dayEndHour", JsonPrimitive((snap.dayEndHour - 1).coerceAtLeast(snap.dayStartHour + 1))) }) { Text("−") }
             OutlinedButton(onClick = { setting("dayEndHour", JsonPrimitive((snap.dayEndHour + 1).coerceAtMost(24))) }) { Text("+") }
         }
+
+        Text("Meals", color = t.muted, fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Plan the next two weeks every", Modifier.weight(1f))
+            var open by remember { mutableStateOf(false) }
+            val days = listOf("Only by hand", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+            Box {
+                OutlinedButton(onClick = { open = true }) { Text(days.getOrElse(snap.mealPlanDay) { days[0] }) }
+                DropdownMenu(open, { open = false }, containerColor = t.surface) {
+                    days.forEachIndexed { i, d -> DropdownMenuItem(text = { Text(d) }, onClick = { open = false; setting("mealPlanDay", JsonPrimitive(i)) }) }
+                }
+            }
+        }
+        Text("Starts after you make the first plan yourself. It only fills empty meals.", color = t.muted, fontSize = 12.sp)
 
         Text("This device", color = t.muted, fontSize = 12.sp)
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -2,11 +2,15 @@ import {
   checkOut,
   clearCart,
   describeShopInput,
+  ownQuantity,
+  hasNeeds,
   parseShopInput,
   removeFromShopList,
   renameShopItem,
   shopAisles,
+  setOwnQuantity,
   shopItemId,
+  shopQuantity,
   shopView,
   suggestShopItems,
   toggleCart,
@@ -100,11 +104,12 @@ export function Shop() {
   }
   const bought = (it: ShopItem) => write([checkOut(it)], 'bought')
   async function setField(it: ShopItem, field: 'quantity' | 'aisle' | 'note') {
-    const label = { quantity: 'Quantity:', aisle: `Aisle (${shopAisles(all()).join(', ') || 'e.g. Dairy'}):`, note: 'Note:' }[field]
-    const v = await askText(label, it[field])
+    const label = { quantity: hasNeeds(it) ? 'Quantity, on top of the planned meals:' : 'Quantity:', aisle: `Aisle (${shopAisles(all()).join(', ') || 'e.g. Dairy'}):`, note: 'Note:' }[field]
+    const value = (i: ShopItem) => (field === 'quantity' ? ownQuantity(i) : i[field])
+    const v = await askText(label, value(it))
     if (v === null) return
     const x = store.peek('shopItem', it.id)
-    if (x && v.trim() !== x[field]) write([{ ...x, [field]: v.trim() }], field)
+    if (x && v.trim() !== value(x)) write([field === 'quantity' ? setOwnQuantity(x, v.trim()) : { ...x, [field]: v.trim() }], field)
   }
   function rename(it: ShopItem, title: string) {
     const drafts = renameShopItem(it, title, store.peek('shopItem', shopItemId(title)))
@@ -192,7 +197,7 @@ export function Shop() {
       <Show when={p.it.note}>
         <span class="shop-note">{p.it.note}</span>
       </Show>
-      <span class="shop-qty">{p.it.quantity}</span>
+      <span class="shop-qty">{shopQuantity(p.it)}</span>
       <RowMenu items={menu(p.it)} onOpen={() => setCursorId(p.it.id)} />
     </div>
   )

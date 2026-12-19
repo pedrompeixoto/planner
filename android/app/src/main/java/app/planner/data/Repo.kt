@@ -4,10 +4,14 @@ import app.planner.core.AgendaItem
 import app.planner.core.Codec
 import app.planner.core.Habit
 import app.planner.core.HabitLog
+import app.planner.core.Dates
+import app.planner.core.Meal
+import app.planner.core.Meals
 import app.planner.core.Occurrence
 import app.planner.core.OpsCtx
 import app.planner.core.PlannerJson
 import app.planner.core.Rec
+import app.planner.core.Recipe
 import app.planner.core.RecordType
 import app.planner.core.Reminder
 import app.planner.core.Setting
@@ -28,6 +32,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 
 /** Immutable view of all records; a write publishes a new one (only changed maps are copied). */
@@ -40,6 +45,8 @@ data class Snapshot(
     val reminders: Map<String, Reminder> = emptyMap(),
     val settings: Map<String, Setting> = emptyMap(),
     val shopItems: Map<String, ShopItem> = emptyMap(),
+    val recipes: Map<String, Recipe> = emptyMap(),
+    val meals: Map<String, Meal> = emptyMap(),
 ) {
     fun get(type: String, id: String): Rec? = when (type) {
         RecordType.TASK -> tasks[id]
@@ -50,6 +57,8 @@ data class Snapshot(
         RecordType.REMINDER -> reminders[id]
         RecordType.SETTING -> settings[id]
         RecordType.SHOP_ITEM -> shopItems[id]
+        RecordType.RECIPE -> recipes[id]
+        RecordType.MEAL -> meals[id]
         else -> null
     }
 
@@ -66,8 +75,13 @@ data class Snapshot(
             upd(tasks, Task::class.java), upd(agenda, AgendaItem::class.java), upd(occurrences, Occurrence::class.java),
             upd(habits, Habit::class.java), upd(habitLogs, HabitLog::class.java), upd(reminders, Reminder::class.java),
             upd(settings, Setting::class.java), upd(shopItems, ShopItem::class.java),
+            upd(recipes, Recipe::class.java), upd(meals, Meal::class.java),
         )
     }
+
+    /** Changes to the plan or to recipes, plus the shopping list following them (Meals.withShopping). */
+    fun withShopping(today: String, now: Long, changes: List<Meal> = emptyList(), recipeChanges: List<Recipe> = emptyList()): List<Rec> =
+        Meals.withShopping(meals, recipes, shopItems, today, now, changes, recipeChanges)
 
     val rolloverDefault: Boolean
         get() = (settings["rolloverDefault"]?.takeIf { !it.deleted }?.value as? JsonPrimitive)?.booleanOrNull ?: true
@@ -75,6 +89,10 @@ data class Snapshot(
         get() = (settings["confirmDelete"]?.takeIf { !it.deleted }?.value as? JsonPrimitive)?.booleanOrNull ?: true
     val dayStartHour: Int get() = (settings["dayStartHour"]?.value as? JsonPrimitive)?.content?.toIntOrNull() ?: 6
     val dayEndHour: Int get() = (settings["dayEndHour"]?.value as? JsonPrimitive)?.content?.toIntOrNull() ?: 23
+    /** weekday the meal plan fills itself: 1 = Mon … 7 = Sun, 0 = only by hand */
+    val mealPlanDay: Int get() = (settings["mealPlanDay"]?.takeIf { !it.deleted }?.value as? JsonPrimitive)?.content?.toIntOrNull() ?: 5
+    /** date of the last weekly run; null until the first plan is made by hand */
+    val mealPlanLast: String? get() = (settings["mealPlanLast"]?.takeIf { !it.deleted }?.value as? JsonPrimitive)?.contentOrNull
     val timeZone: String? get() = (settings["timeZone"]?.takeIf { !it.deleted }?.value as? JsonPrimitive)?.content
 }
 
@@ -158,6 +176,19 @@ class Repo(private val db: PlannerDb, val prefs: Prefs) {
         scheduleFlush()
         writeListeners.forEach { it() }
         return out
+    }
+
+    /**
+     * The weekly meal plan, if it's due: fills the two weeks from next Monday. Seeded by that date, so
+     * two devices running it at once pick the same meals. Not an undo step: nobody pressed anything.
+     */
+    fun runWeeklyPlan() {
+        val s = _state.value
+        val today = Dates.today()
+        val from = Meals.autoFrom(today, s.mealPlanDay, s.mealPlanLast) ?: return
+        if (s.recipes.values.none { !it.deleted }) return
+        val changes = Meals.generate(s.meals, s.recipes.values, from, today, seed = from)
+        writeLocal(s.withShopping(today, now(), changes) + Setting(id = "mealPlanLast", value = JsonPrimitive(today)))
     }
 
     fun onLocalWrite(fn: () -> Unit) {

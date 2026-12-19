@@ -3,11 +3,14 @@ import { store, sync } from '../core/app'
 import { keymap, tokenOf, type Binding } from '../keys/keymap'
 import { Agenda } from '../screens/Agenda'
 import { Habits } from '../screens/Habits'
+import { Meals } from '../screens/Meals'
+import { Recipes } from '../screens/Recipes'
 import { Settings } from '../screens/Settings'
 import { Shop } from '../screens/Shop'
 import { Today } from '../screens/Today'
 import { Todo } from '../screens/Todo'
 import { CommandLine } from './CommandLine'
+import { runWeeklyPlan } from './meal-actions'
 import { clearStaleCart } from './shop-actions'
 import { today } from '../core/clock'
 import { runCommand } from './commands'
@@ -83,6 +86,8 @@ export function App() {
   onMount(() => {
     const pop = keymap.push({ id: 'global', bindings: globalBindings })
     createEffect(on(today, clearStaleCart))
+    // with sync set up it waits for the next sync instead (main.tsx)
+    createEffect(on(today, () => !sync.configured() && runWeeklyPlan()))
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTyping(e.target) || e.isComposing) return
       const t = tokenOf(e)
@@ -114,6 +119,12 @@ export function App() {
           </Match>
           <Match when={screen() === 'shop'}>
             <Shop />
+          </Match>
+          <Match when={screen() === 'meals'}>
+            <Meals />
+          </Match>
+          <Match when={screen() === 'recipes'}>
+            <Recipes />
           </Match>
           <Match when={screen() === 'settings'}>
             <Settings />

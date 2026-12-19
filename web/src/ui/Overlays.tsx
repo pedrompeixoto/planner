@@ -92,7 +92,7 @@ export function Cheatsheet() {
             )}
           </For>
         </div>
-        <p class="muted">Counts: 5j, 12x (a count starts with an unbound digit). Esc or ? closes.</p>
+        <p class="muted">Counts: 8j, 90x (a count starts with an unbound digit). Esc or ? closes.</p>
       </div>
     </div>
   )

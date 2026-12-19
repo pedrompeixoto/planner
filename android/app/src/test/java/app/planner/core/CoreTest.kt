@@ -210,7 +210,8 @@ class CodecTest {
         // the JSON shared/src/shop.ts produces for "2 milk #dairy"
         val raw = PlannerJson.parseToJsonElement(
             """{"type":"shopItem","id":"shop:milk","updatedAt":5,"deviceId":"web-A","deleted":false,"title":"Milk","quantity":"2",
-               "aisle":"Dairy","note":"","onList":true,"inCart":true,"cartedAt":4,"timesBought":3,"addedAt":2,"createdAt":1}""",
+               "aisle":"Dairy","note":"","onList":true,"inCart":true,"cartedAt":4,"timesBought":3,"addedAt":2,"createdAt":1,
+               "needs":{},"own":true}""",
         ).jsonObject
         assertTrue(Codec.isEnvelope(raw))
         val it = Codec.decode(raw) as ShopItem

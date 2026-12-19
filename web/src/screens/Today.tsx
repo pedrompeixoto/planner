@@ -1,7 +1,7 @@
 // Today: "right now". What's on and next, habit check-ins, the day's tasks in one list, the rest of
 // the day as a list. The hour grid (and drawing entries) lives on Agenda.
 
-import { countInPeriod, minutesLabel, streak, todayModel, toMinutes, type Instance } from '@planner/shared'
+import { countInPeriod, mealId, MEAL_SLOTS, minutesLabel, streak, todayModel, toMinutes, type Instance } from '@planner/shared'
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 'solid-js'
 import { today } from '../core/clock'
 import { data } from '../core/derived'
@@ -17,6 +17,7 @@ import { AddRow } from '../ui/RowMenu'
 import { editor, setAgendaDate, setAgendaWeek, setDetails, setScreen } from '../ui/state'
 import { nowMin } from './Agenda'
 import { store } from '../core/app'
+import { mealPlan } from '../ui/meal-actions'
 
 /** One stop of the cursor, in screen order. */
 type Stop = { kind: 'habit'; id: string } | { kind: 'entry'; inst: Instance }
@@ -24,6 +25,10 @@ const stopKey = (s: Stop) => (s.kind === 'habit' ? 'h:' + s.id : s.inst.key)
 
 export function Today() {
   const toBuy = () => store.live('shopItem').filter((x) => x.onList && !x.inCart).length
+  const meals = createMemo(() => {
+    const plan = mealPlan()
+    return MEAL_SLOTS.flatMap((s) => plan.get(mealId(today(), s))?.title ?? [])
+  })
   const model = createDayModel(today)
   const t = createMemo(() => todayModel(model.view(), nowMin()))
   const [showDone, setShowDone] = createSignal(false)
@@ -204,6 +209,11 @@ export function Today() {
               }}
             </For>
           </div>
+        </Show>
+        <Show when={meals().length}>
+          <button class="link-row shop-link" onClick={() => setScreen('meals')} title="Today's meals (6)">
+            🍽 {meals().join(' · ')} →
+          </button>
         </Show>
         <Show when={toBuy()}>
           <button class="link-row shop-link" onClick={() => setScreen('shop')} title="Shopping list (5)">

@@ -1335,3 +1335,111 @@ label.check-label {
 .add-row:hover kbd {
   visibility: visible;
 }
+
+/* ---- meal plan and recipes --------------------------------------------------------- */
+.today-col.meals {
+  max-width: 980px;
+}
+.meals .screen-head {
+  padding-left: 12px;
+}
+.meal-row {
+  display: grid;
+  grid-template-columns: 92px repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  align-items: center;
+  margin: 0 12px 3px;
+}
+.meal-head {
+  color: var(--muted);
+  font-size: 12px;
+}
+.meal-head span {
+  padding-left: 10px;
+}
+.meal-day {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.meal-row.today .meal-day {
+  color: var(--accent);
+}
+.meal-row.past {
+  opacity: 0.6;
+}
+.meal-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  min-width: 0;
+  padding: 0 10px;
+  background: var(--surface);
+  border-color: transparent;
+  text-align: left;
+  white-space: nowrap;
+}
+.meal-cell.aside {
+  background: transparent;
+  color: var(--muted);
+  border-color: var(--border);
+}
+.meal-cell.empty {
+  padding: 0 10px;
+  background: transparent;
+  color: var(--border-strong);
+}
+.meal-cell.cursor {
+  border-color: var(--accent);
+}
+.meal-doses {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 11px;
+}
+.meal-missing {
+  margin-left: 10px;
+  color: var(--accent);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.meal-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.meal-buttons {
+  flex-wrap: wrap;
+}
+.recipe-view ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.recipe-view .steps {
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+.recipe-choices {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+}
+.recipe-choices .suggestion {
+  justify-content: space-between;
+}
+.recipe-row .shop-note {
+  flex: none;
+}
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 5px 8px;
+}
+.meal-panel label {
+  flex: none;
+}

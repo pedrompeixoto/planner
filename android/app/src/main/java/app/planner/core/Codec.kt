@@ -22,6 +22,8 @@ object Codec {
             RecordType.REMINDER -> PlannerJson.decodeFromJsonElement(Reminder.serializer(), obj)
             RecordType.SETTING -> PlannerJson.decodeFromJsonElement(Setting.serializer(), obj)
             RecordType.SHOP_ITEM -> PlannerJson.decodeFromJsonElement(ShopItem.serializer(), obj)
+            RecordType.RECIPE -> PlannerJson.decodeFromJsonElement(Recipe.serializer(), obj)
+            RecordType.MEAL -> PlannerJson.decodeFromJsonElement(Meal.serializer(), obj)
             else -> null
         }
     } catch (e: Exception) {
@@ -37,6 +39,8 @@ object Codec {
         is Reminder -> PlannerJson.encodeToJsonElement(Reminder.serializer(), r)
         is Setting -> PlannerJson.encodeToJsonElement(Setting.serializer(), r)
         is ShopItem -> PlannerJson.encodeToJsonElement(ShopItem.serializer(), r)
+        is Recipe -> PlannerJson.encodeToJsonElement(Recipe.serializer(), r)
+        is Meal -> PlannerJson.encodeToJsonElement(Meal.serializer(), r)
     }.jsonObject
 
     fun merge(raw: JsonObject?, r: Rec): JsonObject {

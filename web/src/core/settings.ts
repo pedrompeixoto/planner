@@ -11,6 +11,10 @@ export interface Settings {
   timeZone: string
   /** ask before every delete (y/n on the web, a dialog on Android) */
   confirmDelete: boolean
+  /** weekday the meal plan fills itself: 1 = Mon … 7 = Sun, 0 = only by hand */
+  mealPlanDay: number
+  /** date of the last weekly run; null until the first plan is made by hand */
+  mealPlanLast: string | null
 }
 
 const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -22,6 +26,8 @@ export const DEFAULTS: Settings = {
   dayEndHour: 23,
   timeZone: localZone(),
   confirmDelete: true,
+  mealPlanDay: 5,
+  mealPlanLast: null,
 }
 
 /** Tracked read. */

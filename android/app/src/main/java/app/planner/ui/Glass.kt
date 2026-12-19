@@ -225,7 +225,7 @@ fun LiquidSelector(
 private val TABS = listOf(
     Screen.TODAY to R.drawable.ic_today, Screen.TODO to R.drawable.ic_todo,
     Screen.AGENDA to R.drawable.ic_agenda, Screen.HABITS to R.drawable.ic_habits,
-    Screen.SHOP to R.drawable.ic_cart,
+    Screen.MEALS to R.drawable.ic_meals,
 )
 
 /**
@@ -250,7 +250,7 @@ fun GlassDock(app: AppState, haze: HazeState, modifier: Modifier = Modifier) {
     }
     // a tap on an empty slot or "tap to add" hands the field its text: open it
     LaunchedEffect(app.quickAddPrefill) { if (app.quickAddPrefill != null) { app.addOpen = true; app.dockHidden = false } }
-    LaunchedEffect(app.screen) { app.addOpen = false; app.dockHidden = false }
+    LaunchedEffect(app.screen, app.mealsTab) { app.addOpen = false; app.dockHidden = false }
     BackHandler(enabled = app.addOpen) { app.addOpen = false; app.draftSlot = null }
 
     val field: Pair<String, (String) -> Unit>? = when {
@@ -262,12 +262,13 @@ fun GlassDock(app: AppState, haze: HazeState, modifier: Modifier = Modifier) {
         }
         app.screen == Screen.TODO -> "Add a task" to { s -> app.addTask(s) }
         app.screen == Screen.HABITS -> "New habit — e.g. Gym 3/w or Read 10/m" to { s -> app.addHabit(s) }
-        app.screen == Screen.SHOP -> "Add to the list — try 2 milk" to { s -> app.addShop(s) }
+        app.shopping -> "Add to the list — try 2 milk" to { s -> app.addShop(s) }
+        app.screen == Screen.MEALS && app.mealsTab == MealsTab.RECIPES -> "New recipe — its name" to { s -> app.addRecipe(s) }
         else -> null
     }
     val agendaLike = app.screen == Screen.TODAY || app.screen == Screen.AGENDA
     var preview by remember(app.screen) { mutableStateOf<QuickAdd.Description?>(null) }
-    var shopText by remember(app.screen) { mutableStateOf("") }
+    var shopText by remember(app.screen, app.mealsTab) { mutableStateOf("") }
 
     val density = LocalDensity.current
     var height by remember { mutableIntStateOf(0) }
@@ -281,8 +282,8 @@ fun GlassDock(app: AppState, haze: HazeState, modifier: Modifier = Modifier) {
             .padding(horizontal = 20.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (field != null && app.addOpen) key(app.screen) {
-            if (app.screen == Screen.SHOP) ShopSuggestions(app, haze, shopText) { shopText = "" }
+        if (field != null && app.addOpen) key(app.screen, app.mealsTab) {
+            if (app.shopping) ShopSuggestions(app, haze, shopText) { shopText = "" }
             preview?.takeIf { agendaLike && (it.parts.isNotEmpty() || it.problems.isNotEmpty()) }?.let { p ->
                 Text(
                     buildAnnotatedString {
@@ -303,7 +304,7 @@ fun GlassDock(app: AppState, haze: HazeState, modifier: Modifier = Modifier) {
                 onPrefillTaken = { app.quickAddPrefill = null },
                 onTextChange = {
                     if (agendaLike) app.draftTextChanged(it)
-                    if (app.screen == Screen.SHOP) shopText = it
+                    if (app.shopping) shopText = it
                     preview = if (agendaLike && it.isNotBlank()) QuickAdd.describe(it, if (app.screen == Screen.TODAY) app.today else app.agendaDate) else null
                 },
                 onAdd = { field.second(it); app.draftSlot = null },

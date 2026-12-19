@@ -13,6 +13,7 @@ import { SyncClient } from './core/sync'
 import { startReminders } from './reminders/web-reminders'
 import { App } from './ui/App'
 import { backupHint } from './ui/backup'
+import { runWeeklyPlan } from './ui/meal-actions'
 
 async function boot() {
   const t0 = performance.now()
@@ -22,7 +23,11 @@ async function boot() {
   const sync = new SyncClient(store, {
     url: serverUrl,
     token: syncToken,
-    onSynced: ensureTimeZone,
+    // the weekly meal plan runs after a sync, so it never fills over another device's changes
+    onSynced: () => {
+      ensureTimeZone()
+      runWeeklyPlan()
+    },
   })
   setApp(store, sync)
   if (import.meta.env.DEV) Object.assign(window, { __planner: { store, sync } })

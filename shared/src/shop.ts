@@ -2,6 +2,7 @@
 // ever bought remembered for suggestions. Pure, shared by web and Android (android/.../core/Shop.kt).
 // See spec/data-model.md "ShopItem" and plans/shopping-list.md.
 
+import { addQuantities, scaleQuantity } from './quantity'
 import type { ShopItem } from './types'
 
 /** A shopping item as written by a client (the store stamps updatedAt / deviceId). */
@@ -30,7 +31,7 @@ export interface ShopInput {
   aisle: string | null
 }
 
-const UNITS = ['g', 'kg', 'mg', 'ml', 'cl', 'dl', 'l', 'lb', 'lbs', 'oz', 'x']
+const UNITS = ['g', 'kg', 'mg', 'ml', 'cl', 'dl', 'l', 'lb', 'lbs', 'oz', 'tbsp', 'tsp', 'cup', 'cups', 'x']
 const QTY = new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(${UNITS.join('|')})?\\s+(?=\\S)`, 'i')
 const AISLE = /(?:^|\s)#([^\s#]+)/
 
@@ -65,6 +66,29 @@ export function describeShopInput(text: string, existing?: ShopItem): string {
   const qty = p.quantity ?? known?.quantity ?? ''
   const aisle = p.aisle ?? known?.aisle ?? ''
   return ['🛒 ' + p.title, qty, aisle].filter(Boolean).join(' · ')
+}
+
+/** Wanted by the meal plan (and not bought yet). */
+export const hasNeeds = (it: ShopItem) => !!it.needs && Object.keys(it.needs).length > 0
+
+/** On the list because you put it there, not only for the meal plan. */
+export const isOwn = (it: ShopItem) => it.own !== false || !hasNeeds(it)
+
+/** How much to buy: what you typed plus what the planned meals need ("2", "700 g", "2 + 500 g"). */
+export function shopQuantity(it: ShopItem): string {
+  if (!hasNeeds(it)) return it.quantity
+  const needs = it.needs!
+  const meals = Object.keys(needs).sort()
+  return addQuantities([isOwn(it) ? it.quantity : '', ...meals.map((m) => scaleQuantity(needs[m]!.quantity, needs[m]!.doses))])
+}
+
+/** Your own quantity, to edit it: empty when only the meal plan wants the item. */
+export const ownQuantity = (it: ShopItem) => (isOwn(it) ? it.quantity : '')
+
+/** Sets your own quantity; what the meals need stays on top of it. */
+export function setOwnQuantity(it: ShopItem, quantity: string): ShopDraft {
+  if (!hasNeeds(it)) return { ...it, quantity }
+  return quantity ? { ...it, quantity, own: true } : { ...it, own: false }
 }
 
 export interface ShopAisle {
@@ -153,6 +177,9 @@ export function addToShopList(text: string, existing: ShopItem | undefined, now:
   if (!p.title) return { draft: null, already: false, id }
   const known = existing && !existing.deleted ? existing : undefined
   if (known?.onList) {
+    // there only for the meals: now it's yours too, so it stays if the meal changes
+    if (!isOwn(known))
+      return { draft: { ...known, own: true, quantity: p.quantity ?? '', aisle: p.aisle ?? known.aisle }, already: true, id }
     const changed = (p.quantity !== null && p.quantity !== known.quantity) || (p.aisle !== null && p.aisle !== known.aisle)
     const draft = changed ? { ...known, quantity: p.quantity ?? known.quantity, aisle: p.aisle ?? known.aisle } : null
     return { draft, already: true, id }
@@ -168,6 +195,8 @@ export function addToShopList(text: string, existing: ShopItem | undefined, now:
         inCart: false,
         cartedAt: null,
         addedAt: now,
+        needs: {},
+        own: true,
       },
       already: false,
       id,
@@ -187,6 +216,8 @@ export function addToShopList(text: string, existing: ShopItem | undefined, now:
       timesBought: 0,
       addedAt: now,
       createdAt: now,
+      needs: {},
+      own: true,
     },
     already: false,
     id,
@@ -198,10 +229,10 @@ export const toggleCart = (it: ShopItem, now: number): ShopDraft =>
   it.inCart ? { ...it, inCart: false, cartedAt: null } : { ...it, inCart: true, cartedAt: now }
 
 /** Off the list without buying it (kept for suggestions). */
-export const removeFromShopList = (it: ShopItem): ShopDraft => ({ ...it, onList: false, inCart: false, cartedAt: null })
+export const removeFromShopList = (it: ShopItem): ShopDraft => ({ ...it, onList: false, inCart: false, cartedAt: null, needs: {}, own: true })
 
 /** Bought: off the list, counted for suggestions. */
-export const checkOut = (it: ShopItem): ShopDraft => ({ ...it, onList: false, inCart: false, cartedAt: null, timesBought: it.timesBought + 1 })
+export const checkOut = (it: ShopItem): ShopDraft => ({ ...it, onList: false, inCart: false, cartedAt: null, timesBought: it.timesBought + 1, needs: {}, own: true })
 
 /** "Clear": everything in the cart is bought. */
 export function clearCart(items: Iterable<ShopItem>): ShopDraft[] {
@@ -237,10 +268,11 @@ export function renameShopItem(it: ShopItem, title: string, target: ShopItem | u
   const t = target && !target.deleted ? target : undefined
   if (!t) return [{ ...it, id, title: name }, gone]
   const fromIt = it.onList || !t.onList
+  const own = (it.onList && isOwn(it)) || (t.onList && isOwn(t)) || !(hasNeeds(it) || hasNeeds(t))
   const merged: ShopDraft = {
     ...t,
     title: name,
-    quantity: it.quantity || t.quantity,
+    quantity: (isOwn(it) && it.quantity) || t.quantity,
     aisle: it.aisle || t.aisle,
     note: it.note || t.note,
     onList: it.onList || t.onList,
@@ -249,6 +281,8 @@ export function renameShopItem(it: ShopItem, title: string, target: ShopItem | u
     timesBought: it.timesBought + t.timesBought,
     addedAt: fromIt ? it.addedAt : t.addedAt,
     createdAt: Math.min(it.createdAt, t.createdAt),
+    needs: { ...t.needs, ...it.needs },
+    own,
   }
   return [merged, gone]
 }

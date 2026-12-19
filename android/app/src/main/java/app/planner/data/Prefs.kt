@@ -32,6 +32,10 @@ class Prefs(context: Context) {
     var folded: Set<String>
         get() = p.getStringSet("folded", emptySet()) ?: emptySet()
         set(v) = p.edit { putStringSet("folded", v) }
+    /** the part of Meals that was open last */
+    var mealsTab: String
+        get() = p.getString("mealsTab", "") ?: ""
+        set(v) = p.edit { putString("mealsTab", v) }
     var lastSyncAt: Long
         get() = p.getLong("lastSyncAt", 0)
         set(v) = p.edit { putLong("lastSyncAt", v) }

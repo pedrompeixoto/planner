@@ -1,14 +1,14 @@
 # Personal Planner
 
 A fast, local-first planner: long todo list with goals, an hourly agenda with day
-tasks, recurring habit goals ("gym 3×/week") and a shopping list that remembers what you buy. Dark mode only (Graphite + Amber). Zero running cost.
+tasks, recurring habit goals ("gym 3×/week") a shopping list that remembers what you buy, and a random meal plan from your recipes that fills it. Dark mode only (Graphite + Amber). Zero running cost.
 
 | Part | Stack | Folder |
 |---|---|---|
 | Web | SolidJS + Vite + TypeScript, IndexedDB (Dexie), vim keymaps | `web/` |
 | Android | Kotlin + Jetpack Compose + Room, touch only | `android/` |
 | Sync + web push | Cloudflare Workers + D1 (free tier) | `sync-worker/` |
-| Shared code | Dates, recurrence, day view, reminder times, sort keys, shopping list (TypeScript; ported to Kotlin in `android/.../core`) | `shared/` |
+| Shared code | Dates, recurrence, day view, reminder times, sort keys, shopping list, meal plan (TypeScript; ported to Kotlin in `android/.../core`) | `shared/` |
 | Shared spec | Data model, sync protocol, keymap, drag and drop, theme | `spec/` |
 
 ## Screenshots
@@ -102,7 +102,7 @@ adb reverse tcp:8787 tcp:8787   # then use http://127.0.0.1:8787 as the server U
    anywhere static (e.g. `npx wrangler pages deploy web/dist`). Push reminders need HTTPS.
 3. **Android** – `./gradlew :app:assembleRelease`; see [android/README.md](android/README.md) for signing.
    **Updating:** deploy the worker before the apps whenever a release adds a record type (the
-   shopping list did). The worker refuses a sync request containing a type it doesn't know, so a
+   shopping list, recipes and meals did). The worker refuses a sync request containing a type it doesn't know, so a
    new app on an old worker stops syncing until the worker is updated.
 4. On each device: Settings → server URL (`https://planner-sync.<you>.workers.dev`) + token → Save & sync.
 

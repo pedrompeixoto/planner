@@ -295,6 +295,61 @@ await keys('Enter', 'Escape')
 check('no duplicates', (await shopTitles()).filter((t) => t === 'Bread').length === 1)
 await shot('shop')
 
+// ---- Recipes and meals -----------------------------------------------------------------
+const addRecipe = async (title, ingredients, breakfast = false) => {
+  await keys('o')
+  await type(title)
+  await keys('Enter')
+  await page.waitForSelector('.panel textarea')
+  await page.fill('.panel textarea >> nth=0', ingredients)
+  if (breakfast) for (const l of ['Breakfast', 'Lunch', 'Dinner']) await page.click(`.panel .check-label:has-text("${l}")`)
+  await keys('Escape')
+}
+const buying = async (name) => {
+  await keys('5')
+  const row = `.srow:has(.title:text-is("${name}")) .shop-qty`
+  return (await page.$(row)) ? page.textContent(row) : null
+}
+const cell = async (n) => (await texts('.meal-cell .title'))[n]
+await keys('7')
+await addRecipe('Lasagne', '250 g pasta #dry\n200 g mince')
+await addRecipe('Porridge', '50 g oats\n1 banana', true)
+check('recipes listed', (await texts('.recipe-row .title')).join('|') === 'Lasagne|Porridge', (await texts('.recipe-row .title')).join('|'))
+await shot('recipes')
+await keys('6')
+const before6 = await texts('.meal-cell .title')
+check('the plan starts empty', before6.every((t) => t === '—'))
+await keys('g', 'n', 'Enter')
+const filled = await texts('.meal-cell .title')
+check('generate: at most 3 of each', filled.filter((t) => t === 'Lasagne').length === 3 && filled.filter((t) => t === 'Porridge').length === 3)
+check('what is missing is shown', (await page.textContent('.status-msg'))?.includes('11 breakfasts'), (await page.textContent('.status-msg')) ?? '')
+check('ingredients of both weeks on the list', (await buying('Pasta')) === '750 g' && (await buying('Oats')) === '150 g')
+await keys('6')
+await shot('meals')
+// today: dinner is cooked, the day after's lunch is leftovers, its dinner is out
+await keys('t', 'l', 'l', 'Enter')
+await page.waitForSelector('.meal-panel')
+await type('lasa')
+await keys('Enter')
+check('picking a recipe', (await cell(2)) === 'Lasagne')
+await keys('j', 'h', 'e')
+check('leftovers', (await cell(4)) === 'Leftovers: Lasagne' && (await page.textContent('.meal-doses')) === '2 doses')
+await keys('l', '-')
+await type('Pizza')
+await keys('Enter')
+check('not cooking', (await cell(5)) === 'Pizza')
+check('two more doses to buy', (await buying('Pasta')) === '1.25 kg', (await buying('Pasta')) ?? '')
+await keys('6', 'k', 'Enter')
+await page.waitForSelector('.recipe-view')
+check('the meal shows amounts for its doses', (await page.textContent('.recipe-view li'))?.includes('500 g'))
+await shot('meal')
+await keys('Escape', 'd', 'd')
+check('emptied meal comes off the list', (await cell(2)) === '—' && (await buying('Pasta')) !== '1.25 kg')
+await keys('u')
+check('undo puts both back', (await buying('Pasta')) === '1.25 kg')
+await keys('1')
+check('today shows its meals', (await page.textContent('.link-row:has-text("🍽")'))?.includes('Lasagne'))
+
 // ---- Reminders: an entry that started 2 min ago with "@0" fires right away ------
 await keys(':')
 await type('notify on')

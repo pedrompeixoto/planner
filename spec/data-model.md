@@ -18,7 +18,7 @@ Week starts on **Monday**. Week/month boundaries use the device's local time zon
 
 ```ts
 interface Envelope {
-  type: 'task' | 'agenda' | 'occurrence' | 'habit' | 'habitLog' | 'reminder' | 'setting' | 'shopItem'
+  type: 'task' | 'agenda' | 'occurrence' | 'habit' | 'habitLog' | 'reminder' | 'setting' | 'shopItem' | 'recipe' | 'meal'
   id: string
   updatedAt: number   // epoch ms, client clock corrected by server offset (see sync-protocol.md)
   deviceId: string    // device that made the last change
@@ -244,6 +244,8 @@ interface ShopItem extends Envelope {
   timesBought: number   // +1 each time it leaves the list from the cart
   addedAt: number       // last time it was put on the list
   createdAt: number
+  needs?: { [mealId: string]: { quantity: string; doses: number } }  // wanted by planned meals, not bought yet
+  own?: boolean         // you added it yourself, so `quantity` counts too (absent = true)
 }
 ```
 
@@ -258,9 +260,57 @@ interface ShopItem extends Envelope {
   `onList = false` only. "Forget" tombstones the record (no more suggestions).
 - **Suggestions:** known items not on the list whose name starts with what's typed, then whose
   words do; most bought first.
+- **Amount shown** = `quantity` (only if `own`) + every need's `quantity × doses`. Same units add up
+  (g/kg, ml/l: `shared/src/quantity.ts`), others stay apart: `2 + 500 g`. Buying or removing the
+  item empties `needs`.
 - **Renaming** changes the id: the item is written under the new id and the old record is
   tombstoned; renaming onto a known item merges the two (counts added, list state kept).
 - Code: `shared/src/shop.ts`, ported to `android/.../core/Shop.kt` (same test cases).
+
+## Recipe
+
+```ts
+interface Recipe extends Envelope {
+  type: 'recipe'
+  title: string
+  slots: ('breakfast' | 'lunch' | 'dinner')[]   // the meals it suits
+  ingredients: string   // for one dose, one per line, typed like shopping items: "500g flour #baking"
+  steps: string
+  createdAt: number
+}
+```
+
+Deleting a recipe empties its meals from today on; past meals keep its name.
+
+## Meal — one meal of the plan
+
+```ts
+interface Meal extends Envelope {
+  type: 'meal'
+  id: string            // deterministic: `meal:${date}:${slot}`; no record or a tombstone = empty
+  date: string
+  slot: 'breakfast' | 'lunch' | 'dinner'
+  kind: 'cook' | 'leftovers' | 'out'            // out = not cooking (eating out, delivery)
+  recipeId: string | null
+  title: string         // the recipe's name when it was picked
+  note: string          // kind out: "Pizza"
+  chosen: boolean       // you picked the recipe: Regenerate keeps it
+  listed: { recipeId: string; doses: number } | null   // what it has put on the shopping list so far
+}
+```
+
+- **Leftovers** repeat the nearest earlier cooked lunch or dinner (a breakfast: the nearest earlier
+  breakfast), skipping meals out. That meal gets one more dose. Computed, not stored.
+- **Generate** fills the empty meals of two weeks from a date, never before today. A recipe comes up
+  at most 3 times in them and never twice on a day, less likely the more it's used; with too few
+  recipes the rest stays empty. **Regenerate** also replaces random picks, not `chosen` ones or marks.
+- **Weekly run:** on `mealPlanDay` the two weeks from next Monday are filled, once per week
+  (`mealPlanLast`). It runs after a sync (or at start / day change without sync), seeded with that
+  Monday, so two devices pick the same meals. It starts after the first plan made by hand.
+- **Shopping:** every write goes through `withShopping`, which compares each meal from today on with
+  what it has `listed` and changes the items' `needs` by the difference. Items in the cart aren't
+  taken off; what was bought or removed doesn't come back.
+- Code: `shared/src/meals.ts`, ported to `android/.../core/Meals.kt` (same test cases, same picks).
 
 ## Setting — synced preferences
 
@@ -278,6 +328,8 @@ interface Setting extends Envelope {
 | `defaultReminderDevices` | `('android'\|'web')[]` | `['android','web']` |
 | `dayStartHour` / `dayEndHour` | number | `6` / `23` (hour grid range) |
 | `confirmDelete` | boolean | `true` (ask before every delete: web `y/n`, Android dialog) |
+| `mealPlanDay` | number | `5` (weekday of the weekly meal plan, 1 = Mon … 7 = Sun; `0` = only by hand) |
+| `mealPlanLast` | date | none (last weekly run; set by the first plan made by hand) |
 | `timeZone` | IANA name | device's zone on first run, e.g. `Europe/Lisbon` (the worker needs it to turn local times into push times) |
 
 ## Device-local state (never synced)

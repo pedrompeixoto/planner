@@ -79,6 +79,17 @@ describe('sync', () => {
     expect(c.changes).toEqual([expect.objectContaining({ type: 'shopItem', id: 'shop:milk', quantity: '2' })])
   })
 
+  it('relays recipes and meals', async () => {
+    const envelope = { updatedAt: 1000, deviceId: 'A', deleted: false }
+    const recipe = { ...envelope, type: 'recipe', id: 'r1', title: 'Lasagne', slots: ['dinner'], ingredients: '250 g pasta', steps: '', createdAt: 1 }
+    const meal = {
+      ...envelope, type: 'meal', id: 'meal:2026-12-21:dinner', date: '2026-12-21', slot: 'dinner', kind: 'cook', recipeId: 'r1',
+      title: 'Lasagne', note: '', chosen: false, listed: { recipeId: 'r1', doses: 1 },
+    }
+    await sync('A', 0, [recipe, meal] as AnyRecord[])
+    expect((await sync('B', 0, [])).changes).toEqual([recipe, meal])
+  })
+
   it('last write wins; the loser gets the winner back', async () => {
     await sync('A', 0, [task('t', { title: 'new', updatedAt: 2000 })])
     const res = await sync('B', 0, [task('t', { title: 'old', updatedAt: 1500, deviceId: 'B' })])

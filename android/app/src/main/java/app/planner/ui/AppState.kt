@@ -13,9 +13,13 @@ import app.planner.core.Dates
 import app.planner.core.Instance
 import app.planner.core.Patch
 import app.planner.core.QuickAdd
+import app.planner.core.Meal
+import app.planner.core.Meals
 import app.planner.core.Rec
+import app.planner.core.Recipe
 import app.planner.core.Reminder
 import app.planner.core.Scope
+import app.planner.core.Setting
 import app.planner.core.SortKey
 import app.planner.core.Shop
 import app.planner.core.Habit
@@ -26,8 +30,11 @@ import app.planner.sync.SyncClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
 
-enum class Screen(val label: String) { TODAY("Today"), TODO("Todo"), AGENDA("Agenda"), HABITS("Habits"), SHOP("Shop"), SETTINGS("Settings") }
+enum class Screen(val label: String) { TODAY("Today"), TODO("Todo"), AGENDA("Agenda"), HABITS("Habits"), MEALS("Meals"), SETTINGS("Settings") }
+/** The switch at the top of Meals. */
+enum class MealsTab(val label: String) { PLAN("Plan"), SHOPPING("Shopping"), RECIPES("Recipes") }
 
 /** UI-level state and actions shared by the screens. */
 class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) {
@@ -39,6 +46,20 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
             if (v != _screen) { searching = false; query = "" }
             _screen = v
         }
+
+    private var _mealsTab by mutableStateOf(MealsTab.entries.find { it.name == repo.prefs.mealsTab } ?: MealsTab.PLAN)
+    /** remembered, so in the store the list is one tap away */
+    var mealsTab: MealsTab
+        get() = _mealsTab
+        set(v) { _mealsTab = v; repo.prefs.mealsTab = v.name }
+    /** the recipe whose sheet is open */
+    var recipeOpen by mutableStateOf<String?>(null)
+    val shopping get() = screen == Screen.MEALS && mealsTab == MealsTab.SHOPPING
+
+    fun openMeals(tab: MealsTab) {
+        mealsTab = tab
+        screen = Screen.MEALS
+    }
 
     /** per-screen search (Todo, Agenda) */
     var searching by mutableStateOf(false)
@@ -91,6 +112,41 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
                 sortKey = SortKey.between(last, null), createdAt = repo.now())),
             "added habit",
         )
+    }
+
+    /** A recipe with just its name; its sheet opens for the rest. */
+    fun addRecipe(title: String) {
+        val r = Recipe(id = uuidv7(), title = title.trim(), slots = listOf("lunch", "dinner"), createdAt = repo.now())
+        repo.commit(listOf(r), "added recipe")
+        addOpen = false
+        recipeOpen = r.id
+    }
+
+    /** Writes changes to the plan or to recipes, with the shopping list following in the same step. */
+    fun commitMeals(label: String, meals: List<Meal> = emptyList(), recipes: List<Recipe> = emptyList(), extra: List<Rec> = emptyList(), undoable: Boolean = true) =
+        commit(repo.state.value.withShopping(today, repo.now(), meals, recipes) + extra, label, undoable)
+
+    /** Changes one meal; what it has already put on the list is remembered, so only the difference changes. */
+    fun setMeal(date: String, slot: String, label: String, change: (Meal) -> Meal) =
+        commitMeals(label, listOf(change(Meals.new(date, slot).copy(listed = repo.state.value.meals[Meals.id(date, slot)]?.listed))), undoable = false)
+
+    fun reroll(date: String, slot: String) {
+        val s = repo.state.value
+        val m = Meals.reroll(s.meals, s.recipes.values, date, slot, uuidv7())
+        if (m == null) message("No other recipe for $slot yet") else commitMeals("another recipe", listOf(m), undoable = false)
+    }
+
+    /** Fills two weeks from `from`; `replace` also swaps the random picks for new ones. */
+    fun generateMeals(from: String, replace: Boolean) {
+        val s = repo.state.value
+        if (s.recipes.values.none { !it.deleted }) { message("Add some recipes first"); return }
+        val changes = Meals.generate(s.meals, s.recipes.values, from, today, uuidv7(), replace = replace)
+        val empty = Meals.describeEmpty(Meals.empty(s.meals + changes.associateBy { it.id }, from, Meals.PLAN_DAYS, today))
+        val n = changes.count { !it.deleted }
+        val text = (if (n > 0) "Planned $n meals" else "Nothing to fill") + (if (empty.isNotEmpty()) " · $empty: add more recipes" else "")
+        // the first plan made by hand switches the weekly one on
+        val first = if (s.mealPlanLast == null) listOf(Setting(id = "mealPlanLast", value = JsonPrimitive(today))) else emptyList()
+        if (changes.isEmpty()) message(text) else commitMeals(text, changes, extra = first)
     }
 
     /** Puts typed text on the shopping list ("2 milk #dairy"); a known item comes back as it was. */

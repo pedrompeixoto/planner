@@ -183,7 +183,8 @@ private fun ShopRow(app: AppState, it: ShopItem, modifier: Modifier, onLong: () 
                 )
                 if (it.note.isNotEmpty()) Text(it.note, color = t.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (it.quantity.isNotEmpty()) Text(it.quantity, color = t.muted, fontSize = 13.sp, fontFamily = Mono, modifier = Modifier.padding(start = 8.dp))
+            val quantity = Shop.quantity(it)
+            if (quantity.isNotEmpty()) Text(quantity, color = t.muted, fontSize = 13.sp, fontFamily = Mono, modifier = Modifier.padding(start = 8.dp))
         }
     }
 }
@@ -195,14 +196,15 @@ private fun ShopSheet(app: AppState, it: ShopItem, onClose: () -> Unit) {
     val t = LocalTokens.current
     val all = app.repo.state.value.shopItems.values
     var title by remember { mutableStateOf(it.title) }
-    var quantity by remember { mutableStateOf(it.quantity) }
+    var quantity by remember { mutableStateOf(Shop.ownQuantity(it)) }
     var aisle by remember { mutableStateOf(it.aisle) }
     var note by remember { mutableStateOf(it.note) }
     val aisles = remember { Shop.aisles(all) }
     val sheet = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     fun save() {
         onClose()
-        val fields = it.copy(quantity = quantity.trim(), aisle = aisle.trim(), note = note.trim())
+        val q = quantity.trim()
+        val fields = (if (q != Shop.ownQuantity(it)) Shop.setOwnQuantity(it, q) else it).copy(aisle = aisle.trim(), note = note.trim())
         val renamed = if (title.trim() != it.title) Shop.rename(fields, title, app.repo.state.value.shopItems[Shop.id(title)]) else emptyList()
         val out = renamed.ifEmpty { if (fields != it) listOf(fields) else emptyList() }
         if (out.isNotEmpty()) app.repo.commit(out, "saved")
@@ -213,6 +215,10 @@ private fun ShopSheet(app: AppState, it: ShopItem, onClose: () -> Unit) {
                 OutlinedTextField(title, { title = it }, Modifier.weight(1f), label = { Text("Item") }, singleLine = true)
                 OutlinedTextField(quantity, { quantity = it }, Modifier.width(110.dp), label = { Text("Quantity") }, singleLine = true)
             }
+            if (Shop.hasNeeds(it)) Text(
+                "The planned meals need ${Shop.quantity(it.copy(own = false)).ifEmpty { "some" }}. A quantity here is on top of that.",
+                color = t.muted, fontSize = 12.sp,
+            )
             Text("Aisle", color = t.muted, fontSize = 12.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(aisle.isBlank(), { aisle = "" }, { Text("Other") })
@@ -276,7 +282,7 @@ fun ShopSuggestions(app: AppState, haze: HazeState, text: String, onPicked: () -
     }
 }
 
-/** Today's line under the habits: how much is on the list, tap → Shop. */
+/** Today's line under the habits: how much is on the list, tap → the list. */
 @Composable
 fun ShopLine(app: AppState) {
     val t = LocalTokens.current
@@ -285,6 +291,6 @@ fun ShopLine(app: AppState) {
     if (n == 0) return
     Text(
         "🛒 $n to buy →", color = t.muted, fontSize = 14.sp,
-        modifier = Modifier.fillMaxWidth().clickable { app.screen = Screen.SHOP }.padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().clickable { app.openMeals(MealsTab.SHOPPING) }.padding(horizontal = 16.dp, vertical = 10.dp),
     )
 }

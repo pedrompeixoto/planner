@@ -1,4 +1,4 @@
-import { createSignal, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 import { store, sync } from '../core/app'
 import { notifyOn, serverUrl, setServerUrl, setSyncToken, syncToken } from '../core/local'
 import { setSetting, setting } from '../core/settings'
@@ -88,6 +88,21 @@ export function Settings() {
           </label>
         </div>
         <p class="muted small">Time zone for reminders: {setting('timeZone')}</p>
+      </section>
+      <section class="card">
+        <h2>Meals</h2>
+        <label>
+          Plan the next two weeks every{' '}
+          <select value={String(setting('mealPlanDay'))} onChange={(e) => setSetting('mealPlanDay', +e.currentTarget.value)}>
+            <option value="0">— only by hand —</option>
+            <For each={['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']}>
+              {(d, i) => <option value={String(i() + 1)}>{d}</option>}
+            </For>
+          </select>
+        </label>
+        <p class="muted small">
+          Starts after you make the first plan yourself (<kbd>gn</kbd> on Meals). It only fills empty meals.
+        </p>
       </section>
       <section class="card">
         <h2>Reminders</h2>

@@ -9,6 +9,8 @@ export const RECORD_TYPES = [
   'reminder',
   'setting',
   'shopItem',
+  'recipe',
+  'meal',
 ] as const
 
 export type RecordType = (typeof RECORD_TYPES)[number]
@@ -142,9 +144,53 @@ export interface ShopItem extends Envelope {
   /** last time it was put on the list; order within an aisle */
   addedAt: number
   createdAt: number
+  /** what the meal plan wants of it and isn't bought yet, by meal id (absent = nothing) */
+  needs?: Record<string, ShopNeed>
+  /** you put it on the list yourself, so `quantity` counts too; false = there only for `needs` (absent = true) */
+  own?: boolean
 }
 
-export type AnyRecord = Task | AgendaItem | Occurrence | Habit | HabitLog | Reminder | Setting | ShopItem
+export interface ShopNeed {
+  /** amount for one dose: "", "2", "500 g" */
+  quantity: string
+  doses: number
+}
+
+export type MealSlot = 'breakfast' | 'lunch' | 'dinner'
+
+export interface Recipe extends Envelope {
+  type: 'recipe'
+  title: string
+  /** the meals it suits */
+  slots: MealSlot[]
+  /** for one dose, one per line, typed like shopping items: "500g flour #baking" */
+  ingredients: string
+  steps: string
+  createdAt: number
+}
+
+/** One meal of the plan; none (or a tombstone) = still empty. See meals.ts. */
+export interface Meal extends Envelope {
+  type: 'meal'
+  /** `meal:${date}:${slot}` */
+  id: string
+  date: LocalDate
+  slot: MealSlot
+  /** leftovers = the last cooked meal again; out = not cooking (eating out, delivery) */
+  kind: 'cook' | 'leftovers' | 'out'
+  /** kind cook only */
+  recipeId: string | null
+  /** the recipe's name when it was picked, shown if the recipe is gone */
+  title: string
+  /** kind out: "Pizza" */
+  note: string
+  /** you picked the recipe yourself: Regenerate keeps it */
+  chosen: boolean
+  /** what this meal has put on the shopping list so far */
+  listed: { recipeId: string; doses: number } | null
+}
+
+export type AnyRecord = Task | AgendaItem | Occurrence | Habit | HabitLog | Reminder | Setting | ShopItem | Recipe | Meal
 
 export interface RecordByType {
   task: Task
@@ -155,6 +201,8 @@ export interface RecordByType {
   reminder: Reminder
   setting: Setting
   shopItem: ShopItem
+  recipe: Recipe
+  meal: Meal
 }
 
 export interface SyncRequest {

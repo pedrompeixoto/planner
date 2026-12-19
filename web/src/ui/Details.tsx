@@ -1,11 +1,14 @@
 // Details panel (Enter): notes, tags, time, rollover, reminder, repeat.
 
-import { occurrenceInstance, singleInstance, type Instance } from '@planner/shared'
-import { createSignal, onMount, Show } from 'solid-js'
+import { occurrenceInstance, singleInstance, type Instance, type LocalDate, type MealSlot } from '@planner/shared'
+import { createSignal, Match, onMount, Show, Switch } from 'solid-js'
 import { store } from '../core/app'
 import { data } from '../core/derived'
 import { describeRepeat, formatRepeat, formatReminder, parseReminder, parseRepeat, parseTimeRange } from '../domain/quickadd'
 import { formatLongDate } from './format'
+import { MealPanel } from './MealPanel'
+import { RecipePanel } from './RecipePanel'
+import { panelKeys } from './panel'
 import { editInst, repeatCommand } from './agenda-actions'
 import { flash, setDetails, type DetailsTarget } from './state'
 import { setting } from '../core/settings'
@@ -26,21 +29,22 @@ export function findInstance(key: string): Instance | null {
 export function Details(props: { target: DetailsTarget }) {
   return (
     <div class="overlay side" onClick={(e) => e.target === e.currentTarget && setDetails(null)}>
-      <Show when={props.target.kind === 'task'} fallback={<AgendaDetails key={(props.target as { key: string }).key} />}>
-        <TaskDetails id={(props.target as { id: string }).id} />
-      </Show>
+      <Switch>
+        <Match when={props.target.kind === 'task'}>
+          <TaskDetails id={(props.target as { id: string }).id} />
+        </Match>
+        <Match when={props.target.kind === 'agenda'}>
+          <AgendaDetails key={(props.target as { key: string }).key} />
+        </Match>
+        <Match when={props.target.kind === 'meal'}>
+          <MealPanel {...(props.target as { date: LocalDate; slot: MealSlot })} />
+        </Match>
+        <Match when={props.target.kind === 'recipe'}>
+          <RecipePanel id={(props.target as { id: string }).id} />
+        </Match>
+      </Switch>
     </div>
   )
-}
-
-function panelKeys(close: () => void) {
-  return (e: KeyboardEvent) => {
-    e.stopPropagation()
-    if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
-      e.preventDefault()
-      close()
-    }
-  }
 }
 
 function TaskDetails(props: { id: string }) {

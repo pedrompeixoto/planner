@@ -1,18 +1,20 @@
 // UI state shared across screens.
 
-import type { LocalDate } from '@planner/shared'
+import type { LocalDate, MealSlot } from '@planner/shared'
 import { createSignal } from 'solid-js'
 import { today } from '../core/clock'
 import { local } from '../core/local'
 import type { Scope } from '../domain/agenda-ops'
 
-export type Screen = 'today' | 'todo' | 'agenda' | 'habits' | 'shop' | 'settings'
+export type Screen = 'today' | 'todo' | 'agenda' | 'habits' | 'shop' | 'meals' | 'recipes' | 'settings'
 export const SCREENS: { id: Screen; key: string; label: string }[] = [
   { id: 'today', key: '1', label: 'Today' },
   { id: 'todo', key: '2', label: 'Todo' },
   { id: 'agenda', key: '3', label: 'Agenda' },
   { id: 'habits', key: '4', label: 'Habits' },
   { id: 'shop', key: '5', label: 'Shop' },
+  { id: 'meals', key: '6', label: 'Meals' },
+  { id: 'recipes', key: '7', label: 'Recipes' },
 ]
 
 export const [screen, setScreenRaw] = local<Screen>('screen', 'today')
@@ -92,6 +94,8 @@ export function answerConfirm(ok: boolean) {
 
 export const [cheatsheet, setCheatsheet] = createSignal(false)
 export type DetailsTarget = { kind: 'task'; id: string } | { kind: 'agenda'; key: string }
+  | { kind: 'meal'; date: LocalDate; slot: MealSlot }
+  | { kind: 'recipe'; id: string }
 export const [details, setDetails] = createSignal<DetailsTarget | null>(null)
 
 export type Mode = 'NORMAL' | 'INSERT' | 'COMMAND' | 'SEARCH'

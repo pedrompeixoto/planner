@@ -1,12 +1,13 @@
 // `:` commands. Screens add their own (e.g. :at, :repeat) while mounted.
 
-import { isLocalDate, keyBetween, uuidv7, type Habit } from '@planner/shared'
+import { isLocalDate, keyBetween, shopQuantity, uuidv7, type Habit } from '@planner/shared'
 import { onCleanup, onMount } from 'solid-js'
 import { store, sync } from '../core/app'
 import { setNotifyOn } from '../core/local'
 import { data } from '../core/derived'
 import { setSetting } from '../core/settings'
 import { exportJson, importJson } from './backup'
+import { planFromText } from './meal-actions'
 import { addShopText } from './shop-actions'
 import { flash, setAgendaDate, setAgendaWeek, setScreen, setShowArchive, setShowArchivedHabits, showArchive, showArchivedHabits } from './state'
 
@@ -99,8 +100,11 @@ def(['buy'], (a) => {
   const id = addShopText(a)
   if (!id) return flash('Usage: :buy 2 milk  (#aisle optional)', true)
   const it = store.peek('shopItem', id)
-  if (it) flash(`On the list: ${it.title}${it.quantity ? ' · ' + it.quantity : ''}`)
+  if (it) flash(`On the list: ${it.title}${shopQuantity(it) ? ' · ' + shopQuantity(it) : ''}`)
 })
+
+def(['plan'], (a) => planFromText(a, false))
+def(['replan'], (a) => planFromText(a, true))
 
 def(['archived'], () => {
   setShowArchivedHabits(!showArchivedHabits())
@@ -129,5 +133,8 @@ def(['today', 't'], () => setScreen('today'))
 def(['todo'], () => setScreen('todo'))
 def(['agenda'], () => setScreen('agenda'))
 def(['habits'], () => setScreen('habits'))
+def(['shop'], () => setScreen('shop'))
+def(['meals'], () => setScreen('meals'))
+def(['recipes'], () => setScreen('recipes'))
 def(['undo', 'u'], () => flash(store.undo() ? 'Undone' : 'Nothing to undo'))
 def(['redo'], () => flash(store.redo() ? 'Redone' : 'Nothing to redo'))

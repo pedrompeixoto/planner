@@ -100,7 +100,7 @@ fun Root(app: AppState) {
                 Screen.TODO -> TodoScreen(app)
                 Screen.AGENDA -> AgendaScreen(app)
                 Screen.HABITS -> HabitsScreen(app)
-                Screen.SHOP -> ShopScreen(app)
+                Screen.MEALS -> MealsScreen(app)
                 Screen.SETTINGS -> SettingsScreen(app)
             } }
         }
@@ -117,7 +117,11 @@ fun Root(app: AppState) {
             delay(60_000)
         }
     }
-    LaunchedEffect(app.today) { app.clearStaleCart() }
+    LaunchedEffect(app.today) {
+        app.clearStaleCart()
+        // with sync set up it waits for the next sync instead (PlannerApplication)
+        if (!app.sync.configured()) app.repo.runWeeklyPlan()
+    }
     // a highlight from search fades after a moment
     LaunchedEffect(app.highlight) {
         if (app.highlight != null) {
