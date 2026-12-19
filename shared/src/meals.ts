@@ -52,43 +52,47 @@ export interface PlannedMeal {
   meal: MealDraft
   /** "Lasagne", "Leftovers: Lasagne", "Pizza" */
   title: string
-  /** kind cook: how many times it's eaten (1 + its leftovers) */
+  /** kind cook: how many doses are cooked */
   doses: number
   /** the recipe to cook, or the one eaten again; undefined if it was deleted */
   recipe: RecipeDraft | undefined
   /** kind leftovers: the cooked meal it repeats */
   source: MealDraft | null
+  /** kind cook: the meals that eat it again */
+  again: MealDraft[]
 }
 
+/** Doses when you don't say: one, or one more to keep once leftovers are planned. */
+const autoDoses = (p: PlannedMeal) => (p.again.length ? 2 : 1)
+
 /**
- * Every live meal by id. Leftovers repeat the nearest earlier lunch or dinner that was cooked (a
- * breakfast: the nearest earlier breakfast), which becomes one dose bigger.
+ * Every live meal by id. Leftovers repeat the meal they were taken `from`; older records don't say which:
+ * the nearest earlier lunch or dinner that was cooked (a breakfast: the nearest earlier breakfast).
  */
 export function planMeals(meals: Iterable<MealDraft>, recipes: ReadonlyMap<string, RecipeDraft>): Map<string, PlannedMeal> {
   const out = new Map<string, PlannedMeal>()
-  let breakfast: PlannedMeal | null = null
-  let main: PlannedMeal | null = null
-  for (const meal of [...meals].filter((m) => !m.deleted).sort(inOrder)) {
-    const isBreakfast = meal.slot === 'breakfast'
-    if (meal.kind === 'cook') {
-      const r = meal.recipeId ? recipes.get(meal.recipeId) : undefined
-      const recipe = r && !r.deleted ? r : undefined
-      const p: PlannedMeal = { meal, title: recipe?.title ?? meal.title, doses: 1, recipe, source: null }
-      if (isBreakfast) breakfast = p
-      else main = p
-      out.set(meal.id, p)
-    } else if (meal.kind === 'leftovers') {
-      const from: PlannedMeal | null = isBreakfast ? breakfast : main
-      if (from) from.doses++
-      out.set(meal.id, {
-        meal,
-        title: from ? `Leftovers: ${from.title}` : 'Leftovers',
-        doses: 0,
-        recipe: from?.recipe,
-        source: from?.meal ?? null,
-      })
-    } else out.set(meal.id, { meal, title: meal.note || 'Not cooking', doses: 0, recipe: undefined, source: null })
+  const live = [...meals].filter((m) => !m.deleted).sort(inOrder)
+  for (const meal of live) {
+    const r = meal.kind === 'cook' && meal.recipeId ? recipes.get(meal.recipeId) : undefined
+    const recipe = r && !r.deleted ? r : undefined
+    const title = meal.kind === 'cook' ? (recipe?.title ?? meal.title) : meal.kind === 'leftovers' ? 'Leftovers' : meal.note || 'Not cooking'
+    out.set(meal.id, { meal, title, doses: 0, recipe, source: null, again: [] })
   }
+  let breakfast: PlannedMeal | undefined
+  let main: PlannedMeal | undefined
+  for (const meal of live) {
+    const p = out.get(meal.id)!
+    if (meal.kind === 'cook') {
+      if (meal.slot === 'breakfast') breakfast = p
+      else main = p
+    } else if (meal.kind === 'leftovers') {
+      const from = meal.from ? out.get(meal.from) : meal.slot === 'breakfast' ? breakfast : main
+      if (from?.meal.kind !== 'cook') continue
+      from.again.push(meal)
+      Object.assign(p, { title: `Leftovers: ${from.title}`, recipe: from.recipe, source: from.meal })
+    }
+  }
+  for (const p of out.values()) if (p.meal.kind === 'cook') p.doses = p.meal.doses ?? autoDoses(p)
   return out
 }
 
@@ -143,6 +147,9 @@ export function newMeal(date: LocalDate, slot: MealSlot, p: Partial<MealDraft> =
     chosen: false,
     cooked: false,
     used: {},
+    doses: null,
+    from: null,
+    finished: false,
     ...p,
   }
 }
@@ -327,31 +334,128 @@ export function mealWrites(c: MealContext, mealChanges: MealDraft[], recipeChang
   for (const [id, m] of meals) {
     const before = c.meals.get(id)
     if (!before?.cooked || before.deleted || (m.cooked && !m.deleted)) continue
-    for (const [item, amount] of Object.entries(before.used)) {
-      const it = items.get(item) ?? c.items.get(item)
-      if (!it || it.deleted) continue
-      // "some" stays "some"
-      if (it.stock !== '') items.set(item, { ...it, stock: addQuantities([it.stock ?? '', amount]) })
-    }
-    meals.set(id, { ...m, cooked: false, used: {} })
+    giveBack(c, before.used, items)
+    meals.set(id, { ...m, cooked: false, used: {}, finished: false })
   }
   return [...recipeChanges, ...meals.values(), ...items.values()]
 }
 
-/** Ticks a meal as cooked (its ingredients, all doses, come out of what's at home) or unticks it. */
-export function tickCooked(c: MealContext, id: string): (MealDraft | RecipeDraft | ShopDraft)[] {
-  const p = planMeals(c.meals.values(), c.recipes).get(id)
-  if (!p || p.meal.kind !== 'cook') return []
-  if (p.meal.cooked) return mealWrites(c, [{ ...p.meal, cooked: false, used: {} }])
-  const used: Record<string, string> = {}
-  const items: ShopDraft[] = []
-  for (const g of p.recipe ? parseIngredients(p.recipe.ingredients) : []) {
-    const it = c.items.get(g.id)
+type Writes = (MealDraft | RecipeDraft | ShopDraft)[]
+
+/** Puts what a meal took back at home, into `items`. */
+function giveBack(c: MealContext, used: Record<string, string>, items: Map<string, ShopDraft>) {
+  for (const [id, amount] of Object.entries(used)) {
+    const it = items.get(id) ?? c.items.get(id)
     if (!it || it.deleted) continue
-    const t = takeQuantity(it.stock ?? null, scaleQuantity(g.quantity, p.doses))
+    // "some" stays "some"
+    if (it.stock !== '') items.set(id, { ...it, stock: addQuantities([it.stock ?? '', amount]) })
+  }
+}
+
+/** Takes the ingredients of `doses` doses out of what's at home (`items` = already changed ones). */
+function cooked(c: MealContext, p: PlannedMeal, doses: number, items = new Map<string, ShopDraft>()): Writes {
+  const used: Record<string, string> = {}
+  for (const g of p.recipe ? parseIngredients(p.recipe.ingredients) : []) {
+    const it = items.get(g.id) ?? c.items.get(g.id)
+    if (!it || it.deleted) continue
+    const t = takeQuantity(it.stock ?? null, scaleQuantity(g.quantity, doses))
     if (!t.used) continue
     used[g.id] = t.used
-    items.push({ ...it, stock: t.left })
+    items.set(g.id, { ...it, stock: t.left })
   }
-  return [{ ...p.meal, cooked: true, used }, ...items]
+  return [{ ...p.meal, cooked: true, used, doses, finished: false }, ...items.values()]
+}
+
+const cookedPlan = (c: MealContext, id: string) => {
+  const p = planMeals(c.meals.values(), c.recipes).get(id)
+  return p?.meal.kind === 'cook' ? p : undefined
+}
+
+/** Doses typed or stepped to: a whole number from 1 to 99, or null. */
+export function readDoses(text: string): number | null {
+  const n = /^\s*(\d{1,2})\s*$/.exec(text)
+  return n && +n[1]! >= 1 ? +n[1]! : null
+}
+
+/**
+ * Ticks a meal as cooked (its ingredients, all doses, come out of what's at home) or unticks it.
+ * `doses` = how many you cooked; without it, what was planned. From then on the number is fixed.
+ */
+export function tickCooked(c: MealContext, id: string, doses?: number): Writes {
+  const p = cookedPlan(c, id)
+  if (!p) return []
+  if (!p.meal.cooked) return cooked(c, p, doses ?? p.doses)
+  // back to automatic if that's the same number, so leftovers planned later still count
+  return mealWrites(c, [{ ...p.meal, cooked: false, used: {}, doses: p.doses === autoDoses(p) ? null : p.doses }])
+}
+
+/** Sets how many doses a meal has (null = automatic). Already cooked: what's at home is corrected too. */
+export function setDoses(c: MealContext, id: string, doses: number | null): Writes {
+  const p = cookedPlan(c, id)
+  if (!p) return []
+  if (!p.meal.cooked) return [{ ...p.meal, doses }]
+  const n = doses ?? autoDoses(p)
+  if (n === p.doses) return []
+  // the recipe is gone: nothing to work the difference out from
+  if (!p.recipe) return [{ ...p.meal, doses: n, finished: false }]
+  const items = new Map<string, ShopDraft>()
+  giveBack(c, p.meal.used, items)
+  return cooked(c, p, n, items)
+}
+
+// ---- leftovers ---------------------------------------------------------------------------
+
+const newestFirst = (a: PlannedMeal, b: PlannedMeal) => inOrder(b.meal, a.meal)
+
+/** What's in the fridge: cooked with 2 doses or more and not finished, newest first. */
+export const leftoversAtHome = (plan: ReadonlyMap<string, PlannedMeal>): PlannedMeal[] =>
+  [...plan.values()].filter((p) => p.meal.kind === 'cook' && p.meal.cooked && !p.meal.finished && p.doses > 1).sort(newestFirst)
+
+/** Meals still to cook can give leftovers for this many days. */
+const KEEPS_DAYS = 7
+
+/**
+ * What a meal could be leftovers of: what's in the fridge, and meals to be cooked in the week before it.
+ * Newest first; breakfasts come last for a lunch or dinner, and the other way round.
+ */
+export function leftoverChoices(plan: ReadonlyMap<string, PlannedMeal>, date: LocalDate, slot: MealSlot, today: LocalDate): PlannedMeal[] {
+  const target = newMeal(date, slot)
+  // yesterday's dinner may not be ticked yet
+  const earliest = [addDays(date, -KEEPS_DAYS), addDays(today, -1)].sort()[1]!
+  const other = (p: PlannedMeal) => ((p.meal.slot === 'breakfast') === (slot === 'breakfast') ? 0 : 1)
+  return [...leftoversAtHome(plan), ...[...plan.values()].filter((p) => p.meal.kind === 'cook' && !p.meal.cooked && p.meal.date >= earliest)]
+    .filter((p) => inOrder(p.meal, target) < 0)
+    .sort((a, b) => other(a) - other(b) || newestFirst(a, b))
+}
+
+export interface MealPlace {
+  id: string
+  date: LocalDate
+  slot: MealSlot
+  planned: PlannedMeal | undefined
+}
+
+/** Where leftovers can go: the meals of the next week that come after it and aren't cooked yet. */
+export function leftoverPlaces(plan: ReadonlyMap<string, PlannedMeal>, source: MealDraft, today: LocalDate): MealPlace[] {
+  const out: MealPlace[] = []
+  for (let i = 0; i <= KEEPS_DAYS; i++)
+    for (const slot of MEAL_SLOTS) {
+      const date = addDays(today, i)
+      const planned = plan.get(mealId(date, slot))
+      if (inOrder(source, newMeal(date, slot)) < 0 && !planned?.meal.cooked) out.push({ id: mealId(date, slot), date, slot, planned })
+    }
+  return out
+}
+
+/**
+ * You finished the leftovers: off the list, and the meals after today that were going to use them
+ * become empty. Today's stay: that may be when you finished them.
+ */
+export function finishLeftovers(c: MealContext, ids: string[]): MealDraft[] {
+  const plan = planMeals(c.meals.values(), c.recipes)
+  return ids.flatMap((id) => {
+    const p = plan.get(id)
+    if (p?.meal.kind !== 'cook') return []
+    return [{ ...p.meal, finished: true }, ...p.again.filter((m) => m.date > c.today).map((m) => ({ ...m, deleted: true }))]
+  })
 }

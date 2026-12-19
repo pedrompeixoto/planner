@@ -1,24 +1,44 @@
-// What's at home: ingredients in stock. Buying one puts it here, ticking a meal as cooked takes it out.
+// What's at home: leftovers until you say they're finished, and ingredients in stock. Buying one puts it
+// here, ticking a meal as cooked takes it out.
 
-import { homeView, setPack, setStock, shopAisles, type ShopItem } from '@planner/shared'
+import { homeView, leftoversAtHome, setPack, setStock, shopAisles, type PlannedMeal, type ShopItem } from '@planner/shared'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { store } from '../core/app'
 import { InlineEdit } from '../ui/InlineEdit'
 import { useScreenKeys, type ListApi } from '../ui/list'
-import { needs } from '../ui/meal-actions'
+import { formatShortDate } from '../ui/format'
+import { finish, finishDrafts, mealPlan, needs, typeDoses } from '../ui/meal-actions'
 import { RowMenu } from '../ui/RowMenu'
 import { addHomeText } from '../ui/shop-actions'
-import { askText, editor, flash, setEditor } from '../ui/state'
+import { askText, editor, flash, setDetails, setEditor } from '../ui/state'
 
 const ADD_KEY = 'home:new'
 
+/** A row: leftovers first, then ingredients. */
+interface Row {
+  id: string
+  title: string
+  left?: PlannedMeal
+  item?: ShopItem
+}
+
 export function Home() {
+  const left = createMemo(() => leftoversAtHome(mealPlan()))
   const aisles = createMemo(() => homeView(store.map('shopItem').values()))
-  const rows = createMemo(() => aisles().flatMap((a) => a.items))
+  const rows = createMemo<Row[]>(() => [
+    ...left().map((p) => ({ id: p.meal.id, title: p.title, left: p })),
+    ...aisles().flatMap((a) => a.items.map((it) => ({ id: it.id, title: it.title, item: it }))),
+  ])
   const wanted = createMemo(needs)
   const [cursorId, setCursorId] = createSignal<string | null>(null)
   const cursor = createMemo(() => Math.max(0, rows().findIndex((r) => r.id === cursorId())))
-  const cur = (): ShopItem | undefined => rows()[cursor()]
+  const cur = (): Row | undefined => rows()[cursor()]
+  const item = () => cur()?.item
+  const open = (p: PlannedMeal) => setDetails({ kind: 'leftovers', id: p.meal.id })
+  const doses = async (p: PlannedMeal) => {
+    const v = await askText(`${p.title}, doses cooked:`, String(p.doses))
+    if (v !== null) typeDoses(p.meal.id, v)
+  }
 
   function openAdd() {
     setEditor({
@@ -42,13 +62,18 @@ export function Home() {
   const pack = (it: ShopItem) => void ask(it, 'Sold in packs of (e.g. 1 kg, or 6):', it.pack ?? '', setPack)
   const aisle = (it: ShopItem) =>
     void ask(it, `Aisle (${shopAisles(store.map('shopItem').values()).join(', ') || 'e.g. Dairy'}):`, it.aisle, (x, v) => ({ ...x, aisle: v }))
-  function gone(its: ShopItem[]) {
-    if (!its.length) return
+  /** Finished, gone bad or thrown away. */
+  function gone(rs: Row[]) {
+    if (!rs.length) return
     const i = cursor()
-    store.commit(its.map((it) => setStock(it, null)), 'gone')
+    const its = rs.flatMap((r) => r.item ?? [])
+    const ids = rs.flatMap((r) => (r.left ? r.id : []))
+    if (!its.length) finish(ids)
+    else store.commit([...finishDrafts(ids), ...its.map((it) => setStock(it, null))], 'gone')
     if (rows().length) setCursorId(rows()[Math.min(i, rows().length - 1)]!.id)
+    if (!its.length) return
     const back = its.filter((it) => wanted().has(it.id)).length
-    flash(`${its.length === 1 ? its[0]!.title : `${its.length} things`} gone${back ? ', back on the shopping list' : ''} (u to undo)`)
+    flash(`${rs.length === 1 ? rs[0]!.title : `${rs.length} things`} gone${back ? ', back on the shopping list' : ''} (u to undo)`)
   }
 
   const api: ListApi = {
@@ -58,13 +83,13 @@ export function Home() {
     titleAt: (i) => rows()[i]?.title ?? '',
     openBelow: openAdd,
     openAbove: openAdd,
-    details: () => cur() && amount(cur()!),
+    details: () => (cur()?.left ? open(cur()!.left!) : item() && amount(item()!)),
     remove: (count) => gone(rows().slice(cursor(), cursor() + count)),
   }
   useScreenKeys('home', api, [
-    { keys: 'q', desc: 'Set the amount left', group: 'At home', run: () => cur() && amount(cur()!) },
-    { keys: 'p', desc: 'Set pack size', group: 'At home', run: () => cur() && pack(cur()!) },
-    { keys: '#', desc: 'Set aisle', group: 'At home', run: () => cur() && aisle(cur()!) },
+    { keys: 'q', desc: 'Set the amount left (leftovers: doses cooked)', group: 'At home', run: () => (cur()?.left ? void doses(cur()!.left!) : item() && amount(item()!)) },
+    { keys: 'p', desc: 'Set pack size', group: 'At home', run: () => item() && pack(item()!) },
+    { keys: '#', desc: 'Set aisle', group: 'At home', run: () => item() && aisle(item()!) },
   ])
 
   return (
@@ -91,6 +116,38 @@ export function Home() {
           only asks for what's missing.
         </div>
       </Show>
+      <Show when={left().length}>
+        <h3 class="section">Leftovers</h3>
+        <For each={left()}>
+          {(p) => (
+            <div
+              class="irow srow left-row"
+              classList={{ cursor: cur()?.id === p.meal.id }}
+              onClick={() => {
+                setCursorId(p.meal.id)
+                open(p)
+              }}
+            >
+              <span class="title">{p.title}</span>
+              <span class="shop-qty">
+                <span class="shop-need">
+                  cooked {formatShortDate(p.meal.date)}
+                  {p.again.length ? ` · in ${p.again.length} ${p.again.length === 1 ? 'meal' : 'meals'}` : ''}
+                </span>
+                {p.doses} doses
+              </span>
+              <RowMenu
+                items={[
+                  { label: 'Add to a meal…', hint: '⏎', run: () => open(p) },
+                  { label: 'Doses cooked…', hint: 'q', run: () => void doses(p) },
+                  { label: 'Finished', hint: 'dd', danger: true, run: () => finish([p.meal.id]) },
+                ]}
+                onOpen={() => setCursorId(p.meal.id)}
+              />
+            </div>
+          )}
+        </For>
+      </Show>
       <For each={aisles()}>
         {(a) => (
           <>
@@ -108,7 +165,7 @@ export function Home() {
                       { label: 'Amount left…', hint: 'q', run: () => amount(it) },
                       { label: 'Pack size…', hint: 'p', run: () => pack(it) },
                       { label: 'Aisle…', hint: '#', run: () => aisle(it) },
-                      { label: 'Gone', hint: 'dd', danger: true, run: () => gone([it]) },
+                      { label: 'Gone', hint: 'dd', danger: true, run: () => gone([{ id: it.id, title: it.title, item: it }]) },
                     ]}
                     onOpen={() => setCursorId(it.id)}
                   />

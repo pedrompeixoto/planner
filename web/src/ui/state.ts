@@ -95,7 +95,9 @@ export function answerConfirm(ok: boolean) {
 
 export const [cheatsheet, setCheatsheet] = createSignal(false)
 export type DetailsTarget = { kind: 'task'; id: string } | { kind: 'agenda'; key: string }
-  | { kind: 'meal'; date: LocalDate; slot: MealSlot }
+  /** `pick`: opens choosing what it's leftovers of */
+  | { kind: 'meal'; date: LocalDate; slot: MealSlot; pick?: boolean }
+  | { kind: 'leftovers'; id: string }
   | { kind: 'recipe'; id: string }
 export const [details, setDetails] = createSignal<DetailsTarget | null>(null)
 

@@ -296,6 +296,9 @@ interface Meal extends Envelope {
   date: string
   slot: 'breakfast' | 'lunch' | 'dinner'
   kind: 'cook' | 'leftovers' | 'out'            // out = not cooking (eating out, delivery)
+  from?: string | null  // kind leftovers: id of the cooked meal
+  doses?: number | null // kind cook: how many; null or absent = automatic
+  finished?: boolean    // kind cook: its leftovers are finished
   recipeId: string | null
   title: string         // the recipe's name when it was picked
   note: string          // kind out: "Pizza"
@@ -305,8 +308,14 @@ interface Meal extends Envelope {
 }
 ```
 
-- **Leftovers** repeat the nearest earlier cooked lunch or dinner (a breakfast: the nearest earlier
-  breakfast), skipping meals out. That meal gets one more dose. Computed, not stored.
+- **Doses:** `doses`, or automatically 1, and 2 once a leftovers meal is taken from it. Ticking asks how
+  many were cooked and fixes the number; unticking makes it automatic again if that gives the same number.
+- **Leftovers:** a cooked, ticked meal with 2 doses or more is listed at the top of At home until you say
+  it's `finished`. Doses are only a guide: it can go in any number of meals, which never buys more.
+  A leftovers meal can also be planned from a meal not cooked yet, up to 7 days before it. Records
+  without `from` repeat the nearest earlier cooked lunch or dinner (a breakfast: the nearest breakfast).
+- **Finished** empties the meals after today that were going to use them. Today's stay, since that may be
+  when they were finished.
 - **Generate** fills the empty meals of two weeks from a date, never before today. A recipe comes up
   at most 3 times in them and never twice on a day, less likely the more it's used; with too few
   recipes the rest stays empty. **Regenerate** also replaces random picks, not `chosen` or `cooked` ones or marks.
@@ -315,7 +324,7 @@ interface Meal extends Envelope {
   Monday, so two devices pick the same meals. It starts after the first plan made by hand.
 - **Shopping:** cooked meals from today on that aren't ticked count as needs, all doses included.
 - **Cooked** takes the ingredients, all doses, out of `stock`, never below zero, and stores what it took in
-  `used`. A meal ticked before it got leftovers takes nothing more: untick and tick it again for that.
+  `used`. Changing `doses` later corrects `stock` by the difference.
 - Code: `shared/src/meals.ts`, ported to `android/.../core/Meals.kt` (same test cases, same picks).
 
 ## Setting — synced preferences

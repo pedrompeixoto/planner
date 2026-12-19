@@ -172,7 +172,7 @@ export interface Meal extends Envelope {
   id: string
   date: LocalDate
   slot: MealSlot
-  /** leftovers = the last cooked meal again; out = not cooking (eating out, delivery) */
+  /** leftovers = an earlier cooked meal again (`from`); out = not cooking (eating out, delivery) */
   kind: 'cook' | 'leftovers' | 'out'
   /** kind cook only */
   recipeId: string | null
@@ -186,6 +186,12 @@ export interface Meal extends Envelope {
   cooked: boolean
   /** what it took, by shopping item, to give back when it's unticked */
   used: Record<string, string>
+  /** kind cook: how many doses; null or absent = automatic: 1, or 2 once leftovers are planned from it */
+  doses?: number | null
+  /** kind leftovers: id of the cooked meal; null or absent (older records) = the nearest one before */
+  from?: string | null
+  /** kind cook: you said its leftovers are finished */
+  finished?: boolean
 }
 
 export type AnyRecord = Task | AgendaItem | Occurrence | Habit | HabitLog | Reminder | Setting | ShopItem | Recipe | Meal

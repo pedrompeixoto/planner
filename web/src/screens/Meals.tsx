@@ -76,7 +76,7 @@ export function Meals() {
     cursor,
     setCursor: (i) => days()[i] && setDate(days()[i]!),
     titleAt: (i) => MEAL_SLOTS.map((s) => at(days()[i]!, s)?.title ?? '').join(' '),
-    toggle: () => toggleCooked(cur().date, cur().slot),
+    toggle: () => void toggleCooked(cur().date, cur().slot),
     details: () => open(cur().date, cur().slot),
     remove: () => clearMeal(cur().date, cur().slot),
   }
@@ -89,7 +89,7 @@ export function Meals() {
     { keys: 'L', desc: 'A week later', group: 'Meals', run: () => moveWeek(1) },
     { keys: 't', desc: 'Back to today', group: 'Meals', run: () => (setShift(0), setDate(today())) },
     { keys: 'r', desc: 'Another random recipe', group: 'Meals', run: () => reroll(cur().date, cur().slot) },
-    { keys: 'e', desc: 'Leftovers: eat the last meal again', group: 'Meals', run: () => leftovers(cur().date, cur().slot) },
+    { keys: 'e', desc: 'Leftovers: eat a cooked meal again', group: 'Meals', run: () => leftovers(cur().date, cur().slot) },
     { keys: '-', desc: 'Not cooking (eating out, delivery)', group: 'Meals', run: () => void askNotCooking() },
     { keys: 'gn', desc: 'Generate: fill the empty meals', group: 'Meals', run: () => void askGenerate(false) },
     { keys: 'gr', desc: 'Regenerate: new random meals', group: 'Meals', run: () => void askGenerate(true) },
@@ -152,7 +152,7 @@ export function Meals() {
                             title="Cooked (x)"
                             onClick={(e) => {
                               e.stopPropagation()
-                              toggleCooked(d, s)
+                              void toggleCooked(d, s)
                             }}
                           />
                         </Show>

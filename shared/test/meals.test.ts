@@ -4,16 +4,22 @@ import {
   autoPlanFrom,
   describeEmpty,
   emptyMeals,
+  finishLeftovers,
   generateMeals,
+  leftoverChoices,
+  leftoverPlaces,
+  leftoversAtHome,
   mealId,
   mealNeeds,
   mealWrites,
   newMeal,
   parseIngredients,
   planMeals,
+  readDoses,
   recipeItems,
   rerollMeal,
   seededRandom,
+  setDoses,
   tickCooked,
   type MealContext,
   type MealDraft,
@@ -63,6 +69,11 @@ function world(recipes: Recipe[]) {
       write(...clearCart(c.items.values(), recipeItems(c.recipes.values())))
     },
     cook: (date: string, slot: MealSlot) => write(...tickCooked(c, mealId(date, slot))),
+    cookDoses: (date: string, slot: MealSlot, doses: number) => write(...tickCooked(c, mealId(date, slot), doses)),
+    doses: (date: string, slot: MealSlot, doses: number | null) => write(...setDoses(c, mealId(date, slot), doses)),
+    finish: (...ids: string[]) => write(...finishLeftovers(c, ids)),
+    plan: () => planMeals(c.meals.values(), c.recipes),
+    needs: (name: string) => needs().get(shopItemId(name))?.quantity,
     list: () => view().aisles.flatMap((a) => a.items).map((r) => `${r.title} ${r.amount}`.trim()).sort(),
     atHome: () => homeView(c.items.values()).flatMap((a) => a.items).map((i) => `${i.title} ${i.stock}`.trim()).sort(),
   }
@@ -137,7 +148,7 @@ describe('planMeals', () => {
     const p = planMeals(ms, rs)
     return ms.map((m) => `${p.get(m.id)!.title} ${p.get(m.id)!.doses}`)
   }
-  it('leftovers repeat the last cooked lunch or dinner, over breakfasts and meals out', () => {
+  it('leftovers that do not say from what repeat the last cooked lunch or dinner, over breakfasts and meals out', () => {
     expect(
       plan([
         cook(MON, 'dinner', 'a'),
@@ -148,7 +159,21 @@ describe('planMeals', () => {
         newMeal('2026-12-23', 'breakfast', { kind: 'leftovers' }),
         newMeal('2026-12-23', 'dinner', { kind: 'out' }),
       ]),
-    ).toEqual(['A 3', 'OATS 2', 'Pizza 0', 'Leftovers: A 0', 'Leftovers: A 0', 'Leftovers: OATS 0', 'Not cooking 0'])
+    ).toEqual(['A 2', 'OATS 2', 'Pizza 0', 'Leftovers: A 0', 'Leftovers: A 0', 'Leftovers: OATS 0', 'Not cooking 0'])
+  })
+  it('leftovers of the meal you said; doses you typed win', () => {
+    const left = (date: string, from: string) => newMeal(date, 'lunch', { kind: 'leftovers', from })
+    const a = mealId(MON, 'dinner')
+    expect(plan([cook(MON, 'dinner', 'a'), cook('2026-12-22', 'dinner', 'b'), left('2026-12-23', a), left('2026-12-24', a)])).toEqual([
+      'A 2',
+      'B 1',
+      'Leftovers: A 0',
+      'Leftovers: A 0',
+    ])
+    expect(plan([{ ...cook(MON, 'dinner', 'a'), doses: 4 }, left('2026-12-23', a)])).toEqual(['A 4', 'Leftovers: A 0'])
+    expect(plan([{ ...cook(MON, 'dinner', 'a'), doses: 1 }, left('2026-12-23', a)])).toEqual(['A 1', 'Leftovers: A 0'])
+    // not cooked any more: no other meal takes its place
+    expect(plan([cook(MON, 'lunch', 'b'), newMeal(MON, 'dinner', { kind: 'out' }), left('2026-12-23', a)])).toEqual(['B 1', 'Not cooking 0', 'Leftovers 0'])
   })
   it('nothing cooked before; a deleted recipe keeps its name', () => {
     expect(plan([newMeal(MON, 'lunch', { kind: 'leftovers' }), cook(MON, 'dinner', 'gone')])).toEqual(['Leftovers 0', 'GONE 1'])
@@ -278,6 +303,117 @@ describe('the shopping list and what is at home', () => {
     expect(w.atHome()).toEqual(['Rice 1 kg'])
     expect(w.c.meals.get(mealId(MON, 'dinner'))).toMatchObject({ cooked: false, used: {} })
   })
+  it('doses: 2 once leftovers are planned, or what you say', () => {
+    const w = start()
+    w.home('1 kg rice')
+    const dinner = mealId(MON, 'dinner')
+    w.meals(cook(MON, 'dinner', 'curry'))
+    expect(w.needs('rice')).toBe('200 g')
+    w.meals(newMeal(TUE, 'lunch', { kind: 'leftovers', from: dinner }), newMeal(TUE, 'dinner', { kind: 'leftovers', from: dinner }))
+    expect(w.needs('rice')).toBe('400 g')
+    w.doses(MON, 'dinner', 3)
+    expect(w.needs('rice')).toBe('600 g')
+    w.doses(MON, 'dinner', null)
+    expect(w.needs('rice')).toBe('400 g')
+    w.cookDoses(MON, 'dinner', 4)
+    expect(w.atHome()).toEqual(['Rice 200 g'])
+    // corrected afterwards
+    w.doses(MON, 'dinner', 2)
+    expect(w.atHome()).toEqual(['Rice 600 g'])
+    w.doses(MON, 'dinner', 9)
+    expect(w.atHome()).toEqual([])
+    w.doses(MON, 'dinner', 3)
+    expect(w.atHome()).toEqual(['Rice 400 g'])
+    w.cook(MON, 'dinner')
+    expect(w.atHome()).toEqual(['Rice 1 kg'])
+    expect(w.c.meals.get(dinner)).toMatchObject({ cooked: false, doses: 3 })
+  })
+  it('unticking goes back to automatic doses, unless you typed another number', () => {
+    const w = start()
+    w.meals(cook(MON, 'dinner', 'curry'))
+    w.cook(MON, 'dinner')
+    expect(w.c.meals.get(mealId(MON, 'dinner'))).toMatchObject({ cooked: true, doses: 1 })
+    w.cook(MON, 'dinner')
+    w.meals(newMeal(TUE, 'lunch', { kind: 'leftovers', from: mealId(MON, 'dinner') }))
+    expect(w.plan().get(mealId(MON, 'dinner'))!.doses).toBe(2)
+  })
+  it('doses of a cooked meal whose recipe is gone change without touching what is at home', () => {
+    const w = start()
+    w.home('1 kg rice')
+    w.meals(cook(MON, 'dinner', 'curry'))
+    w.cook(MON, 'dinner')
+    w.recipe({ ...curry, deleted: true })
+    w.doses(MON, 'dinner', 3)
+    expect(w.atHome()).toEqual(['Rice 800 g'])
+    expect(leftoversAtHome(w.plan()).map((p) => `${p.title} ${p.doses}`)).toEqual(['CURRY 3'])
+  })
+  it('leftovers are there until you say they are finished', () => {
+    const w = start()
+    const [a, b] = [mealId(TODAY, 'lunch'), mealId(TODAY, 'dinner')]
+    const left = () => leftoversAtHome(w.plan()).map((p) => `${p.title} ${p.doses} in ${p.again.length}`)
+    w.meals(cook(TODAY, 'lunch', 'curry'), cook(TODAY, 'dinner', 'risotto'))
+    w.cookDoses(TODAY, 'lunch', 2)
+    w.cook(TODAY, 'dinner')
+    expect(left()).toEqual(['CURRY 2 in 0'])
+    w.doses(TODAY, 'dinner', 3) // food was left after all
+    expect(left()).toEqual(['RISOTTO 3 in 0', 'CURRY 2 in 0'])
+    // more meals than doses is fine, and buys nothing
+    const list = w.list()
+    for (const d of [1, 2, 3]) w.meals(newMeal(addDays(TODAY, d), 'lunch', { kind: 'leftovers', from: a }))
+    w.meals(newMeal(addDays(TODAY, 1), 'dinner', { kind: 'leftovers', from: b }))
+    expect(left()).toEqual(['RISOTTO 3 in 1', 'CURRY 2 in 3'])
+    expect(w.list()).toEqual(list)
+    w.finish(a)
+    expect(left()).toEqual(['RISOTTO 3 in 1'])
+    expect(w.plan().has(mealId(addDays(TODAY, 1), 'lunch'))).toBe(false)
+    expect(w.plan().get(mealId(addDays(TODAY, 1), 'dinner'))!.title).toBe('Leftovers: RISOTTO')
+    w.doses(TODAY, 'lunch', 3) // some left after all
+    expect(left()).toEqual(['RISOTTO 3 in 1', 'CURRY 3 in 0'])
+  })
+  it("finishing keeps today's meal and those before", () => {
+    const w = start()
+    const a = mealId('2026-12-17', 'dinner')
+    w.meals({ ...cook('2026-12-17', 'dinner', 'curry'), cooked: true, doses: 4 })
+    for (const d of ['2026-12-18', TODAY, '2026-12-20']) w.meals(newMeal(d, 'dinner', { kind: 'leftovers', from: a }))
+    w.finish(a)
+    expect([...w.plan().values()].filter((p) => p.source).map((p) => `${p.meal.date} ${p.title}`)).toEqual([
+      '2026-12-18 Leftovers: CURRY',
+      `${TODAY} Leftovers: CURRY`,
+    ])
+  })
+  it('what a meal can be leftovers of', () => {
+    const w = start()
+    const oats = recipe('oats', ['breakfast'])
+    w.recipe(oats)
+    w.meals(
+      { ...cook('2026-12-10', 'dinner', 'risotto'), cooked: true, doses: 2 }, // still there
+      cook('2026-12-17', 'dinner', 'risotto'), // never ticked
+      cook(MON, 'dinner', 'curry'),
+      cook(TUE, 'breakfast', 'oats'),
+      cook(TUE, 'lunch', 'risotto'),
+      cook(TUE, 'dinner', 'curry'),
+    )
+    const ids = (slot: MealSlot) => leftoverChoices(w.plan(), TUE, slot, TODAY).map((p) => p.meal.id)
+    const [old, mon, oat, lunch] = [mealId('2026-12-10', 'dinner'), mealId(MON, 'dinner'), mealId(TUE, 'breakfast'), mealId(TUE, 'lunch')]
+    expect(ids('dinner')).toEqual([lunch, mon, old, oat])
+    expect(ids('breakfast')).toEqual([mon, old])
+    // planned meals only for the week before, what's in the fridge always
+    expect(leftoverChoices(w.plan(), '2026-12-30', 'dinner', TODAY).map((p) => p.meal.id)).toEqual([old])
+  })
+  it('where leftovers can go', () => {
+    const w = start()
+    w.meals(cook(TODAY, 'lunch', 'curry'), cook(TODAY, 'dinner', 'risotto'))
+    w.cook(TODAY, 'lunch')
+    const places = leftoverPlaces(w.plan(), w.c.meals.get(mealId(TODAY, 'lunch'))!, TODAY)
+    expect(places.slice(0, 2).map((x) => [x.id, x.planned?.title])).toEqual([
+      [mealId(TODAY, 'dinner'), 'RISOTTO'],
+      [mealId(addDays(TODAY, 1), 'breakfast'), undefined],
+    ])
+    expect(places.length).toBe(1 + 7 * 3)
+  })
+  it.each([['2', 2], [' 12 ', 12], ['0', null], ['', null], ['1.5', null], ['100', null], ['two', null]])('doses %j → %s', (t, n) =>
+    expect(readDoses(t)).toBe(n),
+  )
   it('never below zero, and gives back only what it took', () => {
     const w = start()
     w.home('150 g rice')

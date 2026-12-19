@@ -333,6 +333,8 @@ await type('lasa')
 await keys('Enter')
 check('picking a recipe', (await cell(2)) === 'Lasagne')
 await keys('j', 'h', 'e')
+// more than one meal to take leftovers from: the newest is first
+if (await page.$('.meal-panel')) await keys('Enter')
 check('leftovers', (await cell(4)) === 'Leftovers: Lasagne' && (await page.textContent('.meal-doses')) === '2 doses')
 await keys('l', '-')
 await type('Pizza')
@@ -370,6 +372,7 @@ check('bought: off the list and at home', (await buying('Pasta')) === null && (a
 await shot('home')
 await keys('1')
 await page.click('.meal-today:has-text("Lasagne") .check')
+await keys('Enter')
 check('cooked takes both doses out', (await atHome('Pasta'))?.endsWith('1.5 kg'), (await atHome('Pasta')) ?? '')
 check('and nothing new to buy', (await buying('Pasta')) === null)
 await keys('6', 't', 'l', 'l', 'x')
@@ -383,6 +386,42 @@ await keys('o')
 await type('salt')
 await keys('Enter', 'Escape')
 check('added by hand, no amount', (await atHome('Salt'))?.trim() === 'some')
+
+// ---- Leftovers ------------------------------------------------------------------------------
+const tidy = (s) => (s ?? '').replace(/\s+/g, ' ').trim()
+const leftRow = async () => {
+  await keys('8')
+  return (await page.$('.left-row')) ? tidy(await page.textContent('.left-row .shop-qty')) : null
+}
+const minceFor = async () => tidy(await atHome('Mince'))
+await keys('6', 't', 'l', 'l', 'x')
+await page.keyboard.press('ControlOrMeta+a')
+await type('4')
+await keys('Enter')
+check('cooked 4 doses: leftovers at home', /in 1 meal ?4 doses$/.test((await leftRow()) ?? ''), (await leftRow()) ?? '')
+check('4 doses of mince are gone', (await minceFor()).endsWith('200 g'), await minceFor())
+await keys('8', 'g', 'g', 'Enter')
+await page.waitForSelector('.doses-field')
+await shot('leftovers')
+const place = '.recipe-choices button:has-text("empty")'
+const free = await page.$$eval(place, (els) => els.length)
+const firstMain = await page.$$eval(place, (els) => els.map((e) => e.textContent).find((t) => !t.includes('Breakfast')).replace('empty', ''))
+await keys('Enter')
+check('added to the first empty lunch or dinner', (await page.$$eval(place, (els) => els.length)) === free - 1 && (await texts('.recipe-choices button.active')).some((t) => t.startsWith(firstMain)), firstMain)
+await page.fill('.doses-field input', '3')
+await page.keyboard.press('Tab')
+await keys('Escape')
+check('fewer doses: the difference is back', (await minceFor()).endsWith('400 g'), await minceFor())
+check('in both meals', /in 2 meals ?3 doses$/.test((await leftRow()) ?? ''), (await leftRow()) ?? '')
+await keys('6', 't')
+const withLeft = (await texts('.meal-cell .title')).filter((t) => t === 'Leftovers: Lasagne').length
+await keys('8', 'g', 'g', 'd', 'd')
+check('finished: off the list', (await leftRow()) === null, (await leftRow()) ?? '')
+await keys('6', 't')
+const without = (await texts('.meal-cell .title')).filter((t) => t === 'Leftovers: Lasagne').length
+check('and coming meals are empty', withLeft === 2 && without < withLeft, `${withLeft} → ${without}`)
+await keys('u')
+check('undo brings them back', /in 2 meals/.test((await leftRow()) ?? ''), (await leftRow()) ?? '')
 
 // ---- Reminders: an entry that started 2 min ago with "@0" fires right away ------
 await keys(':')

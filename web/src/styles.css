@@ -1471,3 +1471,17 @@ select {
   font-size: 12px;
   line-height: 20px;
 }
+.left-row {
+  cursor: pointer;
+}
+.recipe-choices[hidden] {
+  display: none;
+}
+label.doses-field {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.doses-field input {
+  width: 64px;
+}

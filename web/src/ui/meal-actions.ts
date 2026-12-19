@@ -7,16 +7,20 @@ import {
   autoPlanFrom,
   describeEmpty,
   emptyMeals,
+  finishLeftovers,
   generateMeals,
   isLocalDate,
+  leftoverChoices,
   mealId,
   mealNeeds,
   mealWrites,
   newMeal,
   PLAN_DAYS,
   planMeals,
+  readDoses,
   recipeItems,
   rerollMeal,
+  setDoses,
   shopView,
   startOfWeek,
   tickCooked,
@@ -35,7 +39,7 @@ import { today } from '../core/clock'
 import { setting } from '../core/settings'
 import type { Draft } from '../core/store'
 import { formatShortDate } from './format'
-import { flash } from './state'
+import { askText, flash, setDetails } from './state'
 
 /** The plan as shown: titles, doses, what leftovers refer to. Tracked. */
 export const mealPlan = (): Map<string, PlannedMeal> => planMeals(store.live('meal'), store.map('recipe'))
@@ -62,14 +66,54 @@ export const setMeal = (date: LocalDate, slot: MealSlot, p: Partial<MealDraft>, 
   commitMeals([newMeal(date, slot, p)], label)
 
 /** Cooked: its ingredients come out of what's at home. Again: they go back. */
-export function toggleCooked(date: LocalDate, slot: MealSlot) {
-  const m = store.peek('meal', mealId(date, slot))
-  if (!m || m.deleted || m.kind !== 'cook') return flash('Only a meal you cook can be ticked', true)
-  store.commit(tickCooked(context(), m.id), m.cooked ? 'not cooked' : 'cooked')
+export function tick(id: string, doses?: number) {
+  const was = store.peek('meal', id)?.cooked
+  store.commit(tickCooked(context(), id, doses), was ? 'not cooked' : 'cooked')
+}
+/** Ticks or unticks a meal; ticking asks how many doses you cooked. */
+export async function toggleCooked(date: LocalDate, slot: MealSlot) {
+  const id = mealId(date, slot)
+  const p = untrack(mealPlan).get(id)
+  if (p?.meal.kind !== 'cook') return flash('Only a meal you cook can be ticked', true)
+  if (p.meal.cooked) return tick(id)
+  const v = await askText(`${p.title} cooked. How many doses?`, String(p.doses))
+  if (v === null) return
+  const n = readDoses(v)
+  if (n === null && v.trim()) return flash(`Doses are a number from 1 to 99: ${v}`, true)
+  tick(id, n ?? undefined)
+  if ((n ?? p.doses) > 1) flash(`${p.title}: the leftovers are in At home (8)`)
 }
 export const cookMeal = (date: LocalDate, slot: MealSlot, r: RecipeDraft) =>
   setMeal(date, slot, { recipeId: r.id, title: r.title, chosen: true }, 'meal')
-export const leftovers = (date: LocalDate, slot: MealSlot) => setMeal(date, slot, { kind: 'leftovers' }, 'leftovers')
+/** Makes a meal leftovers of a cooked one (`from` = its id). */
+export const eatAgain = (date: LocalDate, slot: MealSlot, from: string) => setMeal(date, slot, { kind: 'leftovers', from }, 'leftovers')
+
+/** Leftovers for a meal: the only choice at once, or its panel asks which. */
+export function leftovers(date: LocalDate, slot: MealSlot) {
+  const choices = untrack(() => leftoverChoices(mealPlan(), date, slot, today()))
+  if (!choices.length) return flash('No leftovers for it: nothing is cooked before this meal', true)
+  if (choices.length === 1) return eatAgain(date, slot, choices[0]!.meal.id)
+  setDetails({ kind: 'meal', date, slot, pick: true })
+}
+
+/** You finished them: off the list, and coming meals that were going to use them become empty. */
+export const finishDrafts = (ids: string[]): MealDraft[] => finishLeftovers(context(), ids)
+export function finish(ids: string[]) {
+  const title = untrack(() => mealPlan().get(ids[0]!)?.title)
+  const d = finishDrafts(ids)
+  if (!d.length) return
+  store.commit(d, 'finished')
+  const emptied = d.filter((m) => m.deleted).length
+  flash(`${ids.length === 1 ? title : `${ids.length} leftovers`} finished${emptied ? `, ${emptied} coming ${emptied === 1 ? 'meal is' : 'meals are'} empty now` : ''} (u to undo)`)
+}
+
+/** Typed doses; empty = automatic. */
+export function typeDoses(id: string, text: string) {
+  const n = readDoses(text)
+  if (n === null && text.trim()) return flash(`Doses are a number from 1 to 99: ${text}`, true)
+  const d = setDoses(context(), id, n)
+  if (d.length) store.commit(d, 'doses')
+}
 export const notCooking = (date: LocalDate, slot: MealSlot, note: string) => setMeal(date, slot, { kind: 'out', note }, 'not cooking')
 
 export function clearMeal(date: LocalDate, slot: MealSlot) {

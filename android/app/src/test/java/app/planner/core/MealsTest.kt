@@ -83,13 +83,31 @@ class MealsTest {
         val rs = listOf(recipe("a", "dinner"), recipe("b", "lunch"), recipe("oats", "breakfast")).associateBy { it.id }
         fun plan(ms: List<Meal>) = Meals.plan(ms, rs).let { p -> ms.map { "${p[it.id]!!.title} ${p[it.id]!!.doses}" } }
         assertEquals(
-            listOf("A 3", "OATS 2", "Pizza 0", "Leftovers: A 0", "Leftovers: A 0", "Leftovers: OATS 0", "Not cooking 0"),
+            listOf("A 2", "OATS 2", "Pizza 0", "Leftovers: A 0", "Leftovers: A 0", "Leftovers: OATS 0", "Not cooking 0"),
             plan(listOf(
                 cook(mon, "dinner", "a"), cook(tue, "breakfast", "oats"), mark(tue, "lunch", "out", "Pizza"), mark(tue, "dinner", "leftovers"),
                 mark("2026-12-23", "lunch", "leftovers"), mark("2026-12-23", "breakfast", "leftovers"), mark("2026-12-23", "dinner", "out"),
             )),
         )
         assertEquals(listOf("Leftovers 0", "GONE 1"), plan(listOf(mark(mon, "lunch", "leftovers"), cook(mon, "dinner", "gone"))))
+    }
+
+    private fun left(date: String, slot: String, from: String) = mark(date, slot, "leftovers").copy(from = from)
+
+    @Test fun leftoversOfTheMealYouSaid() {
+        val rs = listOf(recipe("a", "dinner"), recipe("b", "lunch")).associateBy { it.id }
+        fun plan(vararg ms: Meal) = Meals.plan(ms.toList(), rs).let { p -> ms.map { "${p[it.id]!!.title} ${p[it.id]!!.doses}" } }
+        val a = Meals.id(mon, "dinner")
+        assertEquals(
+            listOf("A 2", "B 1", "Leftovers: A 0", "Leftovers: A 0"),
+            plan(cook(mon, "dinner", "a"), cook(tue, "dinner", "b"), left("2026-12-23", "lunch", a), left("2026-12-24", "lunch", a)),
+        )
+        assertEquals(listOf("A 4", "Leftovers: A 0"), plan(cook(mon, "dinner", "a").copy(doses = 4), left("2026-12-23", "lunch", a)))
+        assertEquals(listOf("A 1", "Leftovers: A 0"), plan(cook(mon, "dinner", "a").copy(doses = 1), left("2026-12-23", "lunch", a)))
+        assertEquals(
+            listOf("B 1", "Not cooking 0", "Leftovers 0"),
+            plan(cook(mon, "lunch", "b"), mark(mon, "dinner", "out"), left("2026-12-23", "lunch", a)),
+        )
     }
 
     private val plenty = many(6, "b", "breakfast") + many(10, "m", "lunch", "dinner")
@@ -165,7 +183,12 @@ class MealsTest {
         fun write(rs: List<Rec>) = write(*rs.toTypedArray())
         fun plan(vararg ms: Meal) = write(Meals.writes(meals, items, today, ms.toList()))
         fun recipe(r: Recipe) = write(Meals.writes(meals, items, today, emptyList(), listOf(r)))
-        fun tick(date: String, slot: String) = write(Meals.tick(meals, recipes, items, today, Meals.id(date, slot)))
+        fun tick(date: String, slot: String, doses: Int? = null) = write(Meals.tick(meals, recipes, items, today, Meals.id(date, slot), doses))
+        fun doses(date: String, slot: String, n: Int?) = write(Meals.setDoses(meals, recipes, items, Meals.id(date, slot), n))
+        fun finish(id: String) = write(Meals.finish(meals, recipes, today, id))
+        fun planned() = Meals.plan(meals.values, recipes)
+        fun fridge() = Meals.leftovers(planned()).map { "${it.title} ${it.doses} in ${it.again.size}" }
+        fun needed(name: String) = needs()[Shop.id(name)]?.quantity
         fun item(name: String) = items[Shop.id(name)]!!
         fun needs() = Meals.needs(Meals.plan(meals.values, recipes), today)
         fun row(name: String) = Shop.row(items[Shop.id(name)], needs()[Shop.id(name)])!!
@@ -213,6 +236,99 @@ class MealsTest {
         plan(cook(mon, "dinner", "risotto"))
         assertEquals(listOf("Rice 1 kg"), atHome())
         assertFalse(dinner().cooked); assertTrue(dinner().used.isEmpty())
+    }
+
+    @Test fun dosesPlannedOrSaid() = with(World()) {
+        home("1 kg rice")
+        val dinner = Meals.id(mon, "dinner")
+        plan(cook(mon, "dinner", "curry"))
+        assertEquals("200 g", needed("rice"))
+        plan(left(tue, "lunch", dinner), left(tue, "dinner", dinner))
+        assertEquals("400 g", needed("rice"))
+        doses(mon, "dinner", 3)
+        assertEquals("600 g", needed("rice"))
+        doses(mon, "dinner", null)
+        assertEquals("400 g", needed("rice"))
+        tick(mon, "dinner", 4)
+        assertEquals(listOf("Rice 200 g"), atHome())
+        for ((n, at) in listOf(2 to listOf("Rice 600 g"), 9 to emptyList(), 3 to listOf("Rice 400 g"))) {
+            doses(mon, "dinner", n)
+            assertEquals(at, atHome())
+        }
+        tick(mon, "dinner")
+        assertEquals(listOf("Rice 1 kg"), atHome())
+        assertFalse(dinner().cooked); assertEquals(3, dinner().doses)
+    }
+
+    @Test fun untickingGoesBackToAutomatic() = with(World()) {
+        plan(cook(mon, "dinner", "curry"))
+        tick(mon, "dinner")
+        assertEquals(1, dinner().doses)
+        tick(mon, "dinner")
+        plan(left(tue, "lunch", Meals.id(mon, "dinner")))
+        assertEquals(2, planned()[Meals.id(mon, "dinner")]!!.doses)
+    }
+
+    @Test fun dosesWithoutTheRecipe() = with(World()) {
+        home("1 kg rice")
+        plan(cook(mon, "dinner", "curry"))
+        tick(mon, "dinner")
+        recipe(curry.copy(deleted = true))
+        doses(mon, "dinner", 3)
+        assertEquals(listOf("Rice 800 g"), atHome())
+        assertEquals(listOf("CURRY 3 in 0"), fridge())
+    }
+
+    @Test fun leftoversStayUntilFinished() = with(World()) {
+        val a = Meals.id(today, "lunch")
+        val b = Meals.id(today, "dinner")
+        plan(cook(today, "lunch", "curry"), cook(today, "dinner", "risotto"))
+        tick(today, "lunch", 2)
+        tick(today, "dinner")
+        assertEquals(listOf("CURRY 2 in 0"), fridge())
+        doses(today, "dinner", 3)
+        assertEquals(listOf("RISOTTO 3 in 0", "CURRY 2 in 0"), fridge())
+        val list = list()
+        for (d in 1L..3L) plan(left(Dates.addDays(today, d), "lunch", a))
+        plan(left("2026-12-20", "dinner", b))
+        assertEquals(listOf("RISOTTO 3 in 1", "CURRY 2 in 3"), fridge())
+        assertEquals(list, list())
+        finish(a)
+        assertEquals(listOf("RISOTTO 3 in 1"), fridge())
+        assertNull(planned()[Meals.id("2026-12-20", "lunch")])
+        assertEquals("Leftovers: RISOTTO", planned()[Meals.id("2026-12-20", "dinner")]!!.title)
+        doses(today, "lunch", 3)
+        assertEquals(listOf("RISOTTO 3 in 1", "CURRY 3 in 0"), fridge())
+    }
+
+    @Test fun finishingKeepsTodayAndBefore() = with(World()) {
+        val a = Meals.id("2026-12-17", "dinner")
+        plan(cook("2026-12-17", "dinner", "curry").copy(cooked = true, doses = 4))
+        for (d in listOf("2026-12-18", today, "2026-12-20")) plan(left(d, "dinner", a))
+        finish(a)
+        assertEquals(listOf("2026-12-18", today), planned().values.filter { it.source != null }.map { it.meal.date }.sorted())
+    }
+
+    @Test fun whatAMealCanBeLeftoversOf() = with(World()) {
+        recipe(recipe("oats", "breakfast"))
+        plan(
+            cook("2026-12-10", "dinner", "risotto").copy(cooked = true, doses = 2), cook("2026-12-17", "dinner", "risotto"),
+            cook(mon, "dinner", "curry"), cook(tue, "breakfast", "oats"), cook(tue, "lunch", "risotto"), cook(tue, "dinner", "curry"),
+        )
+        fun ids(date: String, slot: String) = Meals.leftoverChoices(planned(), date, slot, today).map { it.meal.id }
+        val old = Meals.id("2026-12-10", "dinner")
+        val monday = Meals.id(mon, "dinner")
+        assertEquals(listOf(Meals.id(tue, "lunch"), monday, old, Meals.id(tue, "breakfast")), ids(tue, "dinner"))
+        assertEquals(listOf(monday, old), ids(tue, "breakfast"))
+        assertEquals(listOf(old), ids("2026-12-30", "dinner"))
+    }
+
+    @Test fun whereLeftoversCanGo() = with(World()) {
+        plan(cook(today, "lunch", "curry"), cook(today, "dinner", "risotto"))
+        tick(today, "lunch")
+        val places = Meals.leftoverPlaces(planned(), meals[Meals.id(today, "lunch")]!!, today)
+        assertEquals(listOf("dinner" to "RISOTTO", "breakfast" to null), places.take(2).map { it.slot to it.planned?.title })
+        assertEquals(22, places.size)
     }
 
     @Test fun neverBelowZero() = with(World()) {
@@ -289,7 +405,7 @@ class MealsTest {
     }
 
     @Test fun jsonMatchesTheWeb() {
-        val m = cook(mon, "dinner", "r1").copy(cooked = true, used = mapOf("shop:rice" to "400 g"), updatedAt = 5, deviceId = "d")
+        val m = cook(mon, "dinner", "r1").copy(cooked = true, used = mapOf("shop:rice" to "400 g"), doses = 2, from = "x", finished = true, updatedAt = 5, deviceId = "d")
         assertEquals(m, Codec.decode(Codec.encode(m)))
         val old = Codec.decode(PlannerJson.parseToJsonElement("""{"type":"shopItem","id":"shop:milk","updatedAt":1,"deviceId":"w","deleted":false,"title":"Milk"}""") as kotlinx.serialization.json.JsonObject) as ShopItem
         assertTrue(old.stock == null && old.pack == "" && old.buying == null)

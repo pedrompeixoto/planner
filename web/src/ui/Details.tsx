@@ -6,6 +6,7 @@ import { store } from '../core/app'
 import { data } from '../core/derived'
 import { describeRepeat, formatRepeat, formatReminder, parseReminder, parseRepeat, parseTimeRange } from '../domain/quickadd'
 import { formatLongDate } from './format'
+import { LeftoversPanel } from './LeftoversPanel'
 import { MealPanel } from './MealPanel'
 import { RecipePanel } from './RecipePanel'
 import { panelKeys } from './panel'
@@ -37,7 +38,10 @@ export function Details(props: { target: DetailsTarget }) {
           <AgendaDetails key={(props.target as { key: string }).key} />
         </Match>
         <Match when={props.target.kind === 'meal'}>
-          <MealPanel {...(props.target as { date: LocalDate; slot: MealSlot })} />
+          <MealPanel {...(props.target as { date: LocalDate; slot: MealSlot; pick?: boolean })} />
+        </Match>
+        <Match when={props.target.kind === 'leftovers'}>
+          <LeftoversPanel id={(props.target as { id: string }).id} />
         </Match>
         <Match when={props.target.kind === 'recipe'}>
           <RecipePanel id={(props.target as { id: string }).id} />

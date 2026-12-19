@@ -220,7 +220,7 @@ export function Today() {
                     class="check round"
                     classList={{ on: p.meal.cooked }}
                     title="Cooked: takes its ingredients out of what's at home"
-                    onClick={() => toggleCooked(p.meal.date, p.meal.slot)}
+                    onClick={() => void toggleCooked(p.meal.date, p.meal.slot)}
                   />
                 </Show>
                 <button class="meal-open" onClick={() => setDetails({ kind: 'meal', date: p.meal.date, slot: p.meal.slot })}>

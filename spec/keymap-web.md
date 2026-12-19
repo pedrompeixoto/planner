@@ -139,8 +139,8 @@ A row per day, a column per meal, from today to the end of the week after next.
 | `H` `L` `t` | A week earlier / later, back to today |
 | `Enter` | Open the meal: ingredients and steps, or pick something else |
 | `r` | Another random recipe |
-| `x` | Cooked: takes its ingredients out of what's at home; again puts them back |
-| `e` | Leftovers: eat the last cooked meal again (one more dose of it) |
+| `x` | Cooked: asks how many doses, and takes its ingredients out of what's at home; again puts them back |
+| `e` | Leftovers: eat a cooked meal again; asks which if there are several (`Enter` = the newest) |
 | `-` | Not cooking, with an optional note |
 | `dd` | Empty the meal |
 | `gn` | Generate: fill the empty meals of two weeks (asks from when) |
@@ -155,9 +155,10 @@ A row per day, a column per meal, from today to the end of the week after next.
 | Key | Action |
 |---|---|
 | `o` | Add what you have: `1 kg rice`, or just `salt` |
-| `q` / `Enter` | Amount left |
+| `Enter` | Amount left; on leftovers: add them to a meal, change the doses, or finish them |
+| `q` | Amount left; on leftovers: doses cooked |
 | `p` `#` | Pack size, aisle |
-| `dd` | Gone (finished or bad); back on the shopping list if coming meals need it |
+| `dd` | Gone (finished or bad); back on the shopping list if coming meals need it. Leftovers: finished, and coming meals that were going to use them become empty |
 
 ## Commands
 

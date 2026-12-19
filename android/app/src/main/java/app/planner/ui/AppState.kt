@@ -129,11 +129,33 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
     fun setMeal(date: String, slot: String, label: String, change: (Meal) -> Meal) =
         commitMeals(label, listOf(change(Meals.new(date, slot))), undoable = false)
 
-    /** Cooked: its ingredients come out of what's at home. Again: they go back. */
+    /** A meal being ticked: its dialog asks how many doses were cooked. */
+    var cooking by mutableStateOf<String?>(null)
+
+    /** Ticking asks how many doses you cooked; ticked already: its ingredients go back. */
     fun toggleCooked(id: String) {
+        if (repo.state.value.meals[id]?.cooked == true) tick(id) else cooking = id
+    }
+    /** Cooked: its ingredients come out of what's at home. Again: they go back. */
+    fun tick(id: String, doses: Int? = null) {
         val s = repo.state.value
-        val out = Meals.tick(s.meals, s.recipes, s.shopItems, today, id)
+        val out = Meals.tick(s.meals, s.recipes, s.shopItems, today, id, doses)
         if (out.isNotEmpty()) repo.commit(out, if (s.meals[id]?.cooked == true) "not cooked" else "cooked")
+    }
+    fun setDoses(id: String, doses: Int?) {
+        val s = repo.state.value
+        val out = Meals.setDoses(s.meals, s.recipes, s.shopItems, id, doses)
+        if (out.isNotEmpty()) repo.commit(out, "doses")
+    }
+    /** Makes a meal leftovers of a cooked one (`from` = its id). */
+    fun eatAgain(date: String, slot: String, from: String) = setMeal(date, slot, "leftovers") { it.copy(kind = "leftovers", from = from) }
+
+    /** You finished the leftovers: off the list, and coming meals that were going to use them become empty. */
+    fun finishLeftovers(p: Meals.Planned) {
+        val s = repo.state.value
+        val out = Meals.finish(s.meals, s.recipes, today, p.meal.id)
+        val n = out.count { it.deleted }
+        commit(out, "${p.title} finished" + if (n > 0) ", $n coming ${if (n == 1) "meal is" else "meals are"} empty now" else "")
     }
 
     /** Puts typed text at home ("1 kg rice"). */

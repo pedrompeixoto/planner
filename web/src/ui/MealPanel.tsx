@@ -1,20 +1,46 @@
 // One meal (Enter on Meals): what to cook and how, and everything you can change it to.
 
-import { mealId, MEAL_SLOTS, normalizeShopName, parseIngredients, scaleQuantity, type LocalDate, type MealSlot, type Recipe } from '@planner/shared'
-import { createMemo, createSignal, For, onMount, Show } from 'solid-js'
+import { leftoverChoices, mealId, MEAL_SLOTS, normalizeShopName, parseIngredients, scaleQuantity, type LocalDate, type MealSlot, type PlannedMeal, type Recipe } from '@planner/shared'
+import { createEffect, createMemo, createSignal, For, on, onMount, Show } from 'solid-js'
 import { store } from '../core/app'
+import { today } from '../core/clock'
 import { formatShortDate } from './format'
-import { clearMeal, cookMeal, leftovers, mealPlan, notCooking, reroll, toggleCooked } from './meal-actions'
+import { clearMeal, cookMeal, eatAgain, mealPlan, notCooking, reroll, tick, typeDoses } from './meal-actions'
 import { panelKeys } from './panel'
 import { setDetails } from './state'
 
 export const SLOT_LABEL: Record<MealSlot, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner' }
 export const slotNames = (slots: MealSlot[]) => MEAL_SLOTS.filter((s) => slots.includes(s)).map((s) => SLOT_LABEL[s]).join(', ')
 
-export function MealPanel(props: { date: LocalDate; slot: MealSlot }) {
+/** How many doses are cooked; empty = automatic. */
+export function DosesField(props: { planned: PlannedMeal }) {
+  return (
+    <label class="doses-field">
+      Doses
+      <input
+        type="number"
+        min="1"
+        max="99"
+        value={props.planned.doses}
+        onChange={(e) => {
+          typeDoses(props.planned.meal.id, e.currentTarget.value)
+          e.currentTarget.value = String(props.planned.doses)
+        }}
+      />
+      <span class="muted small">
+        {props.planned.meal.cooked ? 'Changing it corrects what is at home.' : props.planned.meal.doses ? 'Empty = automatic.' : 'Automatic: 2 once leftovers are planned from it.'}
+      </span>
+    </label>
+  )
+}
+
+export function MealPanel(props: { date: LocalDate; slot: MealSlot; pick?: boolean }) {
   const planned = createMemo(() => mealPlan().get(mealId(props.date, props.slot)))
   const kind = () => planned()?.meal.kind
   const [query, setQuery] = createSignal('')
+  /** choosing what it's leftovers of, instead of a recipe */
+  const [picking, setPicking] = createSignal(false)
+  createEffect(on(() => [props.date, props.slot, props.pick], () => setPicking(!!props.pick)))
   const close = () => setDetails(null)
   let search!: HTMLInputElement
   onMount(() => search.focus())
@@ -28,6 +54,18 @@ export function MealPanel(props: { date: LocalDate; slot: MealSlot }) {
       .filter((r) => normalizeShopName(r.title).includes(q))
       .sort((a, b) => suits(a) - suits(b) || a.title.localeCompare(b.title))
   })
+  const sources = createMemo(() => leftoverChoices(mealPlan(), props.date, props.slot, today()))
+  const found = createMemo(() => sources().filter((p) => normalizeShopName(p.title).includes(normalizeShopName(query()))))
+  const eat = (p: PlannedMeal) => {
+    eatAgain(props.date, props.slot, p.meal.id)
+    close()
+  }
+  const pick = () => {
+    if (sources().length === 1) return eat(sources()[0]!)
+    setPicking(true)
+    setQuery('')
+    search.focus()
+  }
   const choose = (r: Recipe) => {
     cookMeal(props.date, props.slot, r)
     close()
@@ -52,13 +90,14 @@ export function MealPanel(props: { date: LocalDate; slot: MealSlot }) {
       </h2>
       <Show when={kind() === 'cook'}>
         <label class="check-label">
-          <input type="checkbox" checked={planned()!.meal.cooked} onChange={() => toggleCooked(props.date, props.slot)} />
+          <input type="checkbox" checked={planned()!.meal.cooked} onChange={() => tick(planned()!.meal.id)} />
           Cooked: take its ingredients out of what's at home
         </label>
+        <DosesField planned={planned()!} />
       </Show>
       <div class="row meal-buttons">
         <button onClick={() => reroll(props.date, props.slot)}>Random</button>
-        <button classList={{ active: kind() === 'leftovers' }} onClick={() => leftovers(props.date, props.slot)}>
+        <button classList={{ active: kind() === 'leftovers' }} onClick={pick}>
           Leftovers
         </button>
         <button classList={{ active: kind() === 'out' }} onClick={() => notCooking(props.date, props.slot, '')}>
@@ -81,7 +120,7 @@ export function MealPanel(props: { date: LocalDate; slot: MealSlot }) {
         </label>
       </Show>
       <Show when={kind() === 'leftovers' && !planned()!.source}>
-        <p class="muted small">Nothing cooked before this meal yet.</p>
+        <p class="muted small">The meal it was left over from is gone. Press Leftovers to pick another.</p>
       </Show>
       <Show when={cooking()}>
         {(r) => (
@@ -105,21 +144,37 @@ export function MealPanel(props: { date: LocalDate; slot: MealSlot }) {
         )}
       </Show>
       <label>
-        Cook something else
+        {picking() ? 'Leftovers of' : 'Cook something else'}
         <input
           ref={search}
           value={query()}
-          placeholder="Search recipes (Enter takes the first)"
+          placeholder={picking() ? 'Search (Enter takes the first)' : 'Search recipes (Enter takes the first)'}
           onInput={(e) => setQuery(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || e.ctrlKey || e.metaKey) return
             e.preventDefault()
-            if (!query().trim()) close()
+            if (picking()) found()[0] ? eat(found()[0]!) : close()
+            else if (!query().trim()) close()
             else if (choices()[0]) choose(choices()[0]!)
           }}
         />
       </label>
-      <div class="recipe-choices">
+      <Show when={picking()}>
+        <div class="recipe-choices">
+          <For each={found()} fallback={<p class="muted small">Nothing is cooked before this meal.</p>}>
+            {(p) => (
+              <button classList={{ suggestion: true, active: p.meal.id === planned()?.source?.id }} onClick={() => eat(p)}>
+                {p.title}
+                <span class="muted">{p.meal.cooked ? `${p.doses} doses, cooked` : 'to cook'} {formatShortDate(p.meal.date)}</span>
+              </button>
+            )}
+          </For>
+        </div>
+        <button class="link-row" onClick={() => setPicking(false)}>
+          Cook something instead →
+        </button>
+      </Show>
+      <div class="recipe-choices" hidden={picking()}>
         <For each={choices()} fallback={<p class="muted small">No recipe found. Add recipes on the Recipes screen (7).</p>}>
           {(r) => (
             <button classList={{ suggestion: true, active: r.id === cooking()?.id }} onClick={() => choose(r)}>

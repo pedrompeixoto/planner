@@ -130,6 +130,7 @@ fun Root(app: AppState) {
         }
     }
     app.scopeAsk?.let { d -> ScopeDialog(app.scopeDeleting) { d.complete(it) } }
+    app.cooking?.let { id -> CookedDialog(app, id) { app.cooking = null } }
     app.confirmAsk?.let { c -> ConfirmDialog(c.text, c.alt) { c.answer.complete(it) } }
 }
 

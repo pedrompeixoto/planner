@@ -39,36 +39,42 @@ object Meals {
     // ---- reading the plan ------------------------------------------------------------
 
     /**
-     * `title`: "Lasagne", "Leftovers: Lasagne", "Pizza". `doses`: how many times a cooked meal is eaten.
-     * `recipe`: what to cook, or what's eaten again. `source`: the cooked meal leftovers repeat.
+     * `title`: "Lasagne", "Leftovers: Lasagne", "Pizza". `doses`: how many are cooked. `recipe`: what to
+     * cook, or what's eaten again. `source`: the cooked meal leftovers repeat. `again`: the meals that
+     * eat a cooked one again.
      */
-    data class Planned(val meal: Meal, val title: String, val doses: Int, val recipe: Recipe?, val source: Meal?)
+    data class Planned(val meal: Meal, val title: String, val doses: Int, val recipe: Recipe?, val source: Meal?, val again: List<Meal> = emptyList()) {
+        /** Doses when you don't say: one, or one more to keep once leftovers are planned. */
+        val autoDoses get() = if (again.isEmpty()) 1 else 2
+    }
 
     /**
-     * Every live meal by id. Leftovers repeat the nearest earlier lunch or dinner that was cooked (a
-     * breakfast: the nearest earlier breakfast), which becomes one dose bigger.
+     * Every live meal by id. Leftovers repeat the meal they were taken `from`; older records don't say
+     * which: the nearest earlier lunch or dinner that was cooked (a breakfast: the nearest earlier breakfast).
      */
     fun plan(meals: Collection<Meal>, recipes: Map<String, Recipe>): Map<String, Planned> {
-        val out = HashMap<String, Planned>()
-        var breakfast: String? = null
-        var main: String? = null
-        for (meal in meals.filter { !it.deleted }.sortedWith(inOrder)) {
-            val isBreakfast = meal.slot == "breakfast"
-            out[meal.id] = when (meal.kind) {
-                "cook" -> {
-                    val r = meal.recipeId?.let { recipes[it] }?.takeIf { !it.deleted }
-                    if (isBreakfast) breakfast = meal.id else main = meal.id
-                    Planned(meal, r?.title ?: meal.title, 1, r, null)
-                }
-                "leftovers" -> {
-                    val from = (if (isBreakfast) breakfast else main)?.let { out[it] }
-                    if (from != null) out[from.meal.id] = from.copy(doses = from.doses + 1)
-                    Planned(meal, if (from != null) "Leftovers: ${from.title}" else "Leftovers", 0, from?.recipe, from?.meal)
-                }
-                else -> Planned(meal, meal.note.ifEmpty { "Not cooking" }, 0, null, null)
+        val live = meals.filter { !it.deleted }.sortedWith(inOrder)
+        val byId = live.associateBy { it.id }
+        val sources = HashMap<String, Meal>()
+        var breakfast: Meal? = null
+        var main: Meal? = null
+        for (m in live) when (m.kind) {
+            "cook" -> if (m.slot == "breakfast") breakfast = m else main = m
+            "leftovers" -> (if (m.from != null) byId[m.from] else if (m.slot == "breakfast") breakfast else main)
+                ?.takeIf { it.kind == "cook" }?.let { sources[m.id] = it }
+        }
+        val again = live.filter { it.id in sources }.groupBy { sources.getValue(it.id).id }
+        fun recipe(m: Meal) = m.recipeId?.let { recipes[it] }?.takeIf { !it.deleted }
+        return live.associate { m ->
+            val from = sources[m.id]
+            m.id to when {
+                m.kind == "cook" -> Planned(m, recipe(m)?.title ?: m.title, 0, recipe(m), null, again[m.id] ?: emptyList())
+                    .let { it.copy(doses = m.doses ?: it.autoDoses) }
+                from != null -> Planned(m, "Leftovers: ${recipe(from)?.title ?: from.title}", 0, recipe(from), from)
+                m.kind == "leftovers" -> Planned(m, "Leftovers", 0, null, null)
+                else -> Planned(m, m.note.ifEmpty { "Not cooking" }, 0, null, null)
             }
         }
-        return out
     }
 
     /** Meals still empty from `from` for `days` days, by slot. */
@@ -250,29 +256,98 @@ object Meals {
         for ((id, m) in meals.toList()) {
             val before = haveMeals[id]
             if (before == null || !before.cooked || before.deleted || (m.cooked && !m.deleted)) continue
-            for ((item, amount) in before.used) {
-                val it = (items[item] ?: haveItems[item])?.takeIf { x -> !x.deleted } ?: continue
-                // "some" stays "some"
-                if (it.stock != "") items[item] = it.copy(stock = Quantity.add(listOf(it.stock ?: "", amount)))
-            }
-            meals[id] = m.copy(cooked = false, used = emptyMap())
+            giveBack(before.used, haveItems, items)
+            meals[id] = m.copy(cooked = false, used = emptyMap(), finished = false)
         }
         return recipeChanges + meals.values + items.values
     }
 
-    /** Ticks a meal as cooked (its ingredients, all doses, come out of what's at home) or unticks it. */
-    fun tick(haveMeals: Map<String, Meal>, recipes: Map<String, Recipe>, haveItems: Map<String, ShopItem>, today: String, id: String): List<Rec> {
-        val p = plan(haveMeals.values, recipes)[id]?.takeIf { it.meal.kind == "cook" } ?: return emptyList()
-        if (p.meal.cooked) return writes(haveMeals, haveItems, today, listOf(p.meal.copy(cooked = false, used = emptyMap())))
+    /** Puts what a meal took back at home, into `items`. */
+    private fun giveBack(used: Map<String, String>, haveItems: Map<String, ShopItem>, items: MutableMap<String, ShopItem>) {
+        for ((id, amount) in used) {
+            val it = (items[id] ?: haveItems[id])?.takeIf { x -> !x.deleted } ?: continue
+            // "some" stays "some"
+            if (it.stock != "") items[id] = it.copy(stock = Quantity.add(listOf(it.stock ?: "", amount)))
+        }
+    }
+
+    /** Takes the ingredients of `doses` doses out of what's at home (`items` = already changed ones). */
+    private fun cooked(p: Planned, doses: Int, haveItems: Map<String, ShopItem>, items: MutableMap<String, ShopItem> = LinkedHashMap()): List<Rec> {
         val used = LinkedHashMap<String, String>()
-        val items = ArrayList<ShopItem>()
         for (g in p.recipe?.let { ingredients(it.ingredients) } ?: emptyList()) {
-            val it = haveItems[g.id]?.takeIf { x -> !x.deleted } ?: continue
-            val t = Quantity.take(it.stock, Quantity.scale(g.quantity, p.doses))
+            val it = (items[g.id] ?: haveItems[g.id])?.takeIf { x -> !x.deleted } ?: continue
+            val t = Quantity.take(it.stock, Quantity.scale(g.quantity, doses))
             if (t.used.isEmpty()) continue
             used[g.id] = t.used
-            items += it.copy(stock = t.left)
+            items[g.id] = it.copy(stock = t.left)
         }
-        return listOf(p.meal.copy(cooked = true, used = used)) + items
+        return listOf(p.meal.copy(cooked = true, used = used, doses = doses, finished = false)) + items.values
+    }
+
+    const val MAX_DOSES = 99
+
+    /**
+     * Ticks a meal as cooked (its ingredients, all doses, come out of what's at home) or unticks it.
+     * `doses` = how many you cooked; without it, what was planned. From then on the number is fixed.
+     */
+    fun tick(haveMeals: Map<String, Meal>, recipes: Map<String, Recipe>, haveItems: Map<String, ShopItem>, today: String, id: String, doses: Int? = null): List<Rec> {
+        val p = plan(haveMeals.values, recipes)[id]?.takeIf { it.meal.kind == "cook" } ?: return emptyList()
+        if (!p.meal.cooked) return cooked(p, doses ?: p.doses, haveItems)
+        // back to automatic if that's the same number, so leftovers planned later still count
+        val planned = p.doses.takeIf { it != p.autoDoses }
+        return writes(haveMeals, haveItems, today, listOf(p.meal.copy(cooked = false, used = emptyMap(), doses = planned)))
+    }
+
+    /** Sets how many doses a meal has (null = automatic). Already cooked: what's at home is corrected too. */
+    fun setDoses(haveMeals: Map<String, Meal>, recipes: Map<String, Recipe>, haveItems: Map<String, ShopItem>, id: String, doses: Int?): List<Rec> {
+        val p = plan(haveMeals.values, recipes)[id]?.takeIf { it.meal.kind == "cook" } ?: return emptyList()
+        if (!p.meal.cooked) return listOf(p.meal.copy(doses = doses))
+        val n = doses ?: p.autoDoses
+        if (n == p.doses) return emptyList()
+        // the recipe is gone: nothing to work the difference out from
+        if (p.recipe == null) return listOf(p.meal.copy(doses = n, finished = false))
+        val items = LinkedHashMap<String, ShopItem>()
+        giveBack(p.meal.used, haveItems, items)
+        return cooked(p, n, haveItems, items)
+    }
+
+    // ---- leftovers -------------------------------------------------------------------
+
+    private val newestFirst = Comparator<Planned> { a, b -> inOrder.compare(b.meal, a.meal) }
+
+    /** What's in the fridge: cooked with 2 doses or more and not finished, newest first. */
+    fun leftovers(plan: Map<String, Planned>): List<Planned> =
+        plan.values.filter { it.meal.kind == "cook" && it.meal.cooked && !it.meal.finished && it.doses > 1 }.sortedWith(newestFirst)
+
+    /** Meals still to cook can give leftovers for this many days. */
+    private const val KEEPS_DAYS = 7L
+
+    /**
+     * What a meal could be leftovers of: what's in the fridge, and meals to be cooked in the week before
+     * it. Newest first; breakfasts come last for a lunch or dinner, and the other way round.
+     */
+    fun leftoverChoices(plan: Map<String, Planned>, date: String, slot: String, today: String): List<Planned> {
+        val target = new(date, slot)
+        // yesterday's dinner may not be ticked yet
+        val earliest = maxOf(Dates.addDays(date, -KEEPS_DAYS), Dates.addDays(today, -1))
+        return (leftovers(plan) + plan.values.filter { it.meal.kind == "cook" && !it.meal.cooked && it.meal.date >= earliest })
+            .filter { inOrder.compare(it.meal, target) < 0 }
+            .sortedWith(compareBy<Planned> { (it.meal.slot == "breakfast") != (slot == "breakfast") }.then(newestFirst))
+    }
+
+    data class Place(val date: String, val slot: String, val planned: Planned?)
+
+    /** Where leftovers can go: the meals of the next week that come after it and aren't cooked yet. */
+    fun leftoverPlaces(plan: Map<String, Planned>, source: Meal, today: String): List<Place> =
+        (0..KEEPS_DAYS).flatMap { i -> SLOTS.map { Place(Dates.addDays(today, i), it, plan[id(Dates.addDays(today, i), it)]) } }
+            .filter { inOrder.compare(source, new(it.date, it.slot)) < 0 && it.planned?.meal?.cooked != true }
+
+    /**
+     * You finished the leftovers: off the list, and the meals after today that were going to use them
+     * become empty. Today's stay: that may be when you finished them.
+     */
+    fun finish(haveMeals: Map<String, Meal>, recipes: Map<String, Recipe>, today: String, id: String): List<Meal> {
+        val p = plan(haveMeals.values, recipes)[id]?.takeIf { it.meal.kind == "cook" } ?: return emptyList()
+        return listOf(p.meal.copy(finished = true)) + p.again.filter { it.date > today }.map { it.copy(deleted = true) }
     }
 }

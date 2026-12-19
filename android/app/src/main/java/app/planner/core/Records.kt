@@ -243,6 +243,12 @@ data class Meal(
     val cooked: Boolean = false,
     /** what it took, by shopping item, to give back when it's unticked */
     val used: Map<String, String> = emptyMap(),
+    /** kind cook: how many doses; null = automatic: 1, or 2 once leftovers are planned from it */
+    val doses: Int? = null,
+    /** kind leftovers: id of the cooked meal; null (older records) = the nearest one before */
+    val from: String? = null,
+    /** kind cook: you said its leftovers are finished */
+    val finished: Boolean = false,
     override val type: String = RecordType.MEAL,
 ) : Rec {
     override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)

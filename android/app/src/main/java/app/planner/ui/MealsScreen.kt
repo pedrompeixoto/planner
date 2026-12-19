@@ -208,6 +208,11 @@ private fun MealSheet(app: AppState, date: String, slot: String, onClose: () -> 
     val kind = p?.meal?.kind
     var query by remember { mutableStateOf("") }
     var note by remember { mutableStateOf(p?.meal?.note ?: "") }
+    /** choosing what it's leftovers of, instead of a recipe */
+    var picking by remember { mutableStateOf(false) }
+    val sources = remember(snap.meals, snap.recipes, app.today) {
+        Meals.leftoverChoices(Meals.plan(snap.meals.values, snap.recipes), date, slot, app.today)
+    }
     val sheet = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     fun saveNote() {
         if (kind == "out" && note.trim() != p.meal.note) app.setMeal(date, slot, "note") { it.copy(kind = "out", note = note.trim()) }
@@ -222,20 +227,23 @@ private fun MealSheet(app: AppState, date: String, slot: String, onClose: () -> 
                 Text(p?.title ?: "Nothing planned", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 if (p != null && p.doses > 1) Text("  ${p.doses} doses", color = t.accent, fontSize = 14.sp)
             }
-            if (kind == "cook") Row(Modifier.fillMaxWidth().clickable { app.toggleCooked(p.meal.id) }, verticalAlignment = Alignment.CenterVertically) {
-                CheckBox(p.meal.cooked, { app.toggleCooked(p.meal.id) })
+            if (kind == "cook") Row(Modifier.fillMaxWidth().clickable { app.tick(p.meal.id) }, verticalAlignment = Alignment.CenterVertically) {
+                CheckBox(p.meal.cooked, { app.tick(p.meal.id) })
                 Text("Cooked: take its ingredients out of what's at home", Modifier.padding(start = 6.dp), fontSize = 14.sp)
             }
+            if (kind == "cook") DosesRow(app, p)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(false, { app.reroll(date, slot) }, { Text("Random") })
-                FilterChip(kind == "leftovers", { app.setMeal(date, slot, "leftovers") { it.copy(kind = "leftovers") } }, { Text("Leftovers") })
+                FilterChip(kind == "leftovers", {
+                    if (sources.size == 1) app.eatAgain(date, slot, sources[0].meal.id) else picking = !picking
+                }, { Text("Leftovers") })
                 FilterChip(kind == "out", { note = ""; app.setMeal(date, slot, "not cooking") { it.copy(kind = "out") } }, { Text("Not cooking") })
                 if (p != null) FilterChip(false, { app.commitMeals("emptied", listOf(p.meal.copy(deleted = true)), undoable = false) }, { Text("Empty") })
             }
             if (kind == "out") OutlinedTextField(
                 note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Note") }, placeholder = { Text("e.g. Pizza") }, singleLine = true,
             )
-            if (kind == "leftovers" && p.source == null) Text("Nothing cooked before this meal yet.", color = t.muted, fontSize = 13.sp)
+            if (kind == "leftovers" && p.source == null) Text("The meal it was left over from is gone. Tap Leftovers to pick another.", color = t.muted, fontSize = 13.sp)
             if (kind == "cook" && p.recipe != null) {
                 val r = p.recipe
                 Meals.ingredients(r.ingredients).forEach { g ->
@@ -246,6 +254,16 @@ private fun MealSheet(app: AppState, date: String, slot: String, onClose: () -> 
                 }
                 if (r.steps.isNotEmpty()) Text(r.steps, fontSize = 14.sp, lineHeight = 21.sp)
                 TextButton(onClick = { onClose(); app.recipeOpen = r.id }) { Text("Edit recipe", color = t.muted) }
+            }
+            if (picking) {
+                Text(if (sources.isEmpty()) "Nothing is cooked before this meal." else "Leftovers of", color = t.muted, fontSize = 13.sp)
+                sources.forEach { s ->
+                    Row(Modifier.fillMaxWidth().clickable { app.eatAgain(date, slot, s.meal.id); onClose() }.padding(vertical = 10.dp)) {
+                        Text(s.title, Modifier.weight(1f), fontSize = 15.sp, color = if (s.meal.id == p?.source?.id) t.accent else t.text)
+                        Text((if (s.meal.cooked) "${s.doses} doses, cooked " else "to cook ") + shortDate(s.meal.date), color = t.muted, fontSize = 12.sp)
+                    }
+                }
+                return@Column
             }
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Cook something else") }, singleLine = true)
             val q = Shop.normalize(query)
@@ -351,21 +369,90 @@ private fun RecipeSheet(app: AppState, r: Recipe, onClose: () -> Unit) {
     }
 }
 
+/** − 2 + */
+@Composable
+private fun DosesStepper(doses: Int, onChange: (Int) -> Unit) {
+    val t = LocalTokens.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { onChange(doses - 1) }, enabled = doses > 1) { Text("−", fontSize = 20.sp) }
+        Text("$doses", Modifier.width(28.dp), textAlign = TextAlign.Center, fontSize = 16.sp, fontFamily = Mono, color = t.text)
+        TextButton(onClick = { onChange(doses + 1) }, enabled = doses < Meals.MAX_DOSES) { Text("+", fontSize = 20.sp) }
+    }
+}
+
+/** How many doses a meal has. Until you say, it's automatic. */
+@Composable
+private fun DosesRow(app: AppState, p: Meals.Planned) {
+    val t = LocalTokens.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(if (p.meal.cooked) "Doses cooked" else "Doses to cook", fontSize = 15.sp)
+            if (p.meal.cooked) Text("Changing it corrects what's at home", color = t.muted, fontSize = 12.sp)
+            else if (p.meal.doses == null) Text("Automatic: 2 once leftovers are planned", color = t.muted, fontSize = 12.sp)
+            else Text("Back to automatic", Modifier.clickable { app.setDoses(p.meal.id, null) }, color = t.accent, fontSize = 12.sp)
+        }
+        DosesStepper(p.doses) { app.setDoses(p.meal.id, it) }
+    }
+}
+
+/** Asked when a meal is ticked: how many doses were cooked. More than one = leftovers in At home. */
+@Composable
+fun CookedDialog(app: AppState, id: String, onClose: () -> Unit) {
+    val t = LocalTokens.current
+    val snap by app.repo.state.collectAsState()
+    val p = remember(id) { Meals.plan(snap.meals.values, snap.recipes)[id] } ?: return
+    var doses by remember(id) { mutableIntStateOf(p.doses) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(p.title) },
+        text = {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Doses cooked", Modifier.weight(1f))
+                    DosesStepper(doses) { doses = it }
+                }
+                Text(if (doses > 1) "The leftovers go to At home." else "No leftovers.", color = t.muted, fontSize = 13.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onClose(); app.tick(id, doses) }) { Text("Cooked") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+    )
+}
+
 // ---- at home -------------------------------------------------------------------------
 
-/** Ingredients in stock. Buying one puts it here, ticking a meal as cooked takes it out. */
+/** Leftovers until you say they're finished, and ingredients in stock: buying one puts it here, ticking a meal as cooked takes it out. */
 @Composable
 private fun HomeTab(app: AppState) {
     val t = LocalTokens.current
     val snap by app.repo.state.collectAsState()
     val aisles = remember(snap.shopItems) { Shop.home(snap.shopItems.values) }
     val needs = remember(snap.meals, snap.recipes, app.today) { snap.needs(app.today) }
+    val plan = remember(snap.meals, snap.recipes) { Meals.plan(snap.meals.values, snap.recipes) }
+    val left = remember(plan) { Meals.leftovers(plan) }
     var editing by remember { mutableStateOf<String?>(null) }
-    if (aisles.isEmpty()) Text(
+    var open by remember { mutableStateOf<String?>(null) }
+    if (aisles.isEmpty() && left.isEmpty()) Text(
         "Nothing here yet. Tap + to add what you have: \"1 kg rice\", or just \"salt\". Ingredients you buy land here when you clear the cart, " +
             "and ticking a meal as cooked takes them out. The shopping list only asks for what's missing.",
         color = t.muted, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clickable { app.quickAddPrefill = "" }.padding(16.dp),
     ) else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
+        if (left.isNotEmpty()) {
+            item(key = "leftovers") { SectionTitle("Leftovers") }
+            items(left, key = { it.meal.id }) { p ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { open = p.meal.id }.heightIn(min = 54.dp).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.title, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val n = p.again.size
+                        Text("cooked ${shortDate(p.meal.date)}" + if (n > 0) " · in $n ${if (n == 1) "meal" else "meals"}" else "", color = t.muted, fontSize = 12.sp)
+                    }
+                    Text("${p.doses} doses", color = t.accent, fontSize = 13.sp)
+                }
+            }
+        }
         aisles.forEach { a ->
             item(key = "aisle:" + a.name) { SectionTitle(a.name.ifEmpty { "Other" }) }
             items(a.items, key = { it.id }) { item ->
@@ -389,6 +476,37 @@ private fun HomeTab(app: AppState) {
         }
     }
     editing?.let { id -> snap.shopItems[id]?.takeIf { !it.deleted && it.stock != null }?.let { HomeSheet(app, it, id in needs) { editing = null } } }
+    open?.let { id -> left.find { it.meal.id == id }?.let { p -> LeftoversSheet(app, p, plan) { open = null } } }
+}
+
+/** Leftovers: how many doses were cooked, coming meals to put them in, or that they're finished. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LeftoversSheet(app: AppState, p: Meals.Planned, plan: Map<String, Meals.Planned>, onClose: () -> Unit) {
+    val t = LocalTokens.current
+    val sheet = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet, containerColor = t.surface) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Leftovers · cooked ${shortDate(p.meal.date)}", color = t.muted, fontSize = 13.sp)
+            Text(p.title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            DosesRow(app, p)
+            OutlinedButton(onClick = { onClose(); app.finishLeftovers(p) }) { Text("Finished") }
+            Text("Add to a meal", color = t.muted, fontSize = 13.sp)
+            Meals.leftoverPlaces(plan, p.meal, app.today).forEach { x ->
+                val here = x.planned?.source?.id == p.meal.id
+                Row(
+                    Modifier.fillMaxWidth().clickable { if (!here) app.eatAgain(x.date, x.slot, p.meal.id) }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("${if (x.date == app.today) "Today" else shortDate(x.date)} · ${slotLabel(x.slot)}", Modifier.weight(1f), fontSize = 15.sp, color = if (here) t.accent else t.text)
+                    Text(x.planned?.title ?: "empty", color = if (here) t.accent else t.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
 }
 
 /** What's left of something, how it's sold, or that it's gone. */
