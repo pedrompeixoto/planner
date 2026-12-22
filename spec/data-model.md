@@ -247,6 +247,12 @@ interface ShopItem extends Envelope {
   stock?: string | null   // at home: "1 kg"; "" = some, no amount; null or absent = none
   pack?: string           // how it's sold: "1 kg", "6"
   buying?: string | null  // how much went in the cart
+  sizes?: {               // what its units are worth, so that "2 + 500 g" adds up; absent = not known
+    unit: string          // what it's bought in: "g", "ml", "can", "" = pieces
+    base: 'g' | 'ml'
+    each: { [unit: string]: number }   // one can = 400 (g); amounts in words too: "a bunch" = 30
+  } | null
+  sameAs?: string | null  // merged into the item with this id
 }
 ```
 
@@ -269,6 +275,15 @@ interface ShopItem extends Envelope {
   and any stock covers spoons of it; otherwise what can't be compared stays on the list.
 - **Buying** (clearing the cart) adds `buying` to `stock` if a recipe uses the item or it's kept at home
   already; other things (batteries) are only counted as bought.
+- **Sizes** make different units add up, compare with `stock` and come out of it when cooking. Amounts to
+  buy are shown in `unit` (or the pack's unit), rounded up to whole pieces. What has no size stays apart.
+  Amounts you typed and recipes are never rewritten.
+- **Merging** (`sameAs`) keeps the other item as a hidden record: its name, typed or in a recipe, means the
+  kept item, also when cooking gives something back. Clearing `sameAs` separates them; forgetting the kept
+  item does too. If two devices merge the same two opposite ways, both keep the smallest id.
+- **Old app versions** ignore `sizes` and `sameAs` but don't lose them.
+- **Tidying with AI** (`shared/src/tidy.ts`, `core/Tidy.kt`): the worker suggests aisles, merges and sizes
+  ([sync-protocol.md](sync-protocol.md)); the apps do the sums and write normal `shopItem` changes.
 - **Renaming** changes the id: the item is written under the new id and the old record is
   tombstoned; renaming onto a known item merges the two (counts added, list state kept).
 - Code: `shared/src/shop.ts`, ported to `android/.../core/Shop.kt` (same test cases).

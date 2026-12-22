@@ -14,6 +14,10 @@
 			"migrations_dir": "migrations"
 		}
 	],
+	// tidying the shopping list (src/ai.ts); on the free plan it stops at the daily limit, it never bills
+	"ai": {
+		"binding": "AI"
+	},
 	// every minute: send due reminders as Web Push (spec/sync-protocol.md)
 	"triggers": {
 		"crons": [

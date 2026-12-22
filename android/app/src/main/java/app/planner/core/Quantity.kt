@@ -21,6 +21,8 @@ object Quantity {
     private val BIG = mapOf("g" to "kg", "ml" to "l")
     /** Spoons in ml, to take them out of a bottle. */
     private val SPOON = mapOf("tbsp" to 15.0, "tsp" to 5.0)
+    /** Worth the same for anything, so never asked or stored. */
+    private val KNOWN = mapOf("g" to mapOf("lb" to 453.6, "oz" to 28.35), "ml" to SPOON + ("cup" to 240.0))
     private const val SEP = " + "
     private val AMOUNT = Regex("^(\\d+(?:[.,]\\d+)?)\\s*(\\p{L}[\\p{L} .]*)?$")
     /** Units amounts are added in; any other word is counted as it is: "2 cans". */
@@ -34,7 +36,7 @@ object Quantity {
     /** `sums`: per unit; `texts`: what isn't a number with a unit; `order`: true to unit / false to text, as they appear. */
     private class Amounts {
         val sums = LinkedHashMap<String, Double>()
-        val order = ArrayList<Pair<Boolean, String>>()
+        var order = ArrayList<Pair<Boolean, String>>()
         var comma = false
         /** counted words written in the plural: "cans" → can */
         val plurals = HashSet<String>()
@@ -84,6 +86,76 @@ object Quantity {
     /** 200 g + 300 g → "500 g"; amounts that don't add up stay apart: "2 + 500 g". Text is kept as it is. */
     fun add(quantities: List<String>): String = show(read(quantities))
 
+    // ---- sizes: what a can, a cup or a piece of something is worth -----------------------
+
+    /** How many g or ml one of a unit is; null = not known. */
+    fun worth(unit: String, s: Sizes): Double? = if (unit == s.base) 1.0 else s.each[unit] ?: KNOWN[s.base]?.get(unit)
+
+    /** The units of some amounts ("cans" → can, "kg" → g), and amounts in words as they are, lowercase. */
+    fun units(quantities: List<String>): List<String> = read(quantities).order.map { it.second.lowercase() }.distinct()
+
+    private fun counted(unit: String) = unit.isEmpty() || unit !in BASES
+
+    /** What it's bought in: the unit of its pack if that's comparable. */
+    private fun buyUnit(s: Sizes, pack: String): String {
+        val p = read(listOf(pack))
+        val unit = p.sums.keys.singleOrNull()?.takeIf { !p.hasText && worth(it, s) != null }
+        return unit ?: if (worth(s.unit, s) != null) s.unit else s.base
+    }
+
+    /**
+     * An amount in the unit it's bought in, rounded up unless `exact`: "2 + 500 g" → "6". What has no
+     * known size stays apart, and without sizes the amount is as it was.
+     */
+    fun inBuyUnit(quantity: String, s: Sizes?, pack: String = "", exact: Boolean = false): String {
+        if (s == null) return quantity
+        val a = read(listOf(quantity))
+        val unit = buyUnit(s, pack)
+        val (known, rest) = a.order.partition { worth(it.second.lowercase(), s) != null }
+        if (known.isEmpty() || known.singleOrNull() == true to unit) return quantity
+        val total = known.sumOf { (isUnit, k) -> (if (isUnit) a.sums.getValue(k) else 1.0) * worth(k.lowercase(), s)!! } / worth(unit, s)!!
+        if (unit !in a.sums && unit !in BASES) a.plurals += unit
+        for ((isUnit, k) in known) if (isUnit) a.sums.remove(k)
+        a.sums[unit] = if (!exact && (counted(unit) || unit == s.base)) ceil(total - 1e-6) else total
+        a.order = ArrayList(listOf(true to unit) + rest)
+        return show(a)
+    }
+
+    private val IN_WORDS = Regex("^(a|an|half) \\S")
+
+    /** "1 ≈ 125 g, 1 cup ≈ 120 g" */
+    fun describe(s: Sizes?): String = s?.each?.entries?.joinToString(", ") { (unit, n) ->
+        "${if (IN_WORDS.containsMatchIn(unit)) unit else "1 $unit".trim()} ≈ ${round2(n)} ${s.base}"
+    } ?: ""
+
+    private val SIZE = Regex("^(.*?)\\s*[≈=~:]\\s*(\\d+(?:[.,]\\d+)?)\\s*(kg|g|ml|l)$", RegexOption.IGNORE_CASE)
+    private val ONE_OR_WORD = Regex("^1(?![\\d.,/])|^\\p{L}")
+
+    /** What was read: `ok` = false if it can't be; no `sizes` = nothing typed. */
+    data class Read(val ok: Boolean, val sizes: Sizes?)
+
+    /** Reads what [describe] writes ("=" is fine too). */
+    fun parseSizes(text: String, was: Sizes?): Read {
+        val bad = Read(false, null)
+        val parts = text.split(Regex("[,;](?!\\d)")).map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return Read(true, null)
+        val each = LinkedHashMap<String, Double>()
+        val bases = HashSet<String>()
+        for (p in parts) {
+            val (left, n, unit) = SIZE.find(p)?.destructured ?: return bad
+            val (base, times) = UNIT.getValue(unit.lowercase())
+            val value = n.replace(',', '.').toDouble() * times
+            val word = left.lowercase().replace(Regex("\\s+"), " ").trim()
+            if (value == 0.0 || !(IN_WORDS.containsMatchIn(word) || ONE_OR_WORD.containsMatchIn(word))) return bad
+            val name = word.replace(Regex("^1\\s*"), "")
+            each[if (IN_WORDS.containsMatchIn(word)) word else UNIT[name]?.first ?: singular(name)] = value
+            bases += base
+        }
+        val base = bases.singleOrNull()?.takeIf { it !in each } ?: return bad
+        val s = Sizes(was?.unit ?: base, base, each)
+        return Read(true, if (worth(s.unit, s) != null) s else s.copy(unit = base))
+    }
+
     /** An amount `times` over: "500 g" × 2 → "1 kg". */
     fun scale(quantity: String, times: Int): String = if (times == 1) quantity else add(List(maxOf(0, times)) { quantity })
 
@@ -95,38 +167,57 @@ object Quantity {
 
     /**
      * Takes `want` out of what's at home (`have`: null = none, "" or text = some, amount unknown, which
-     * covers anything). Units that can't be compared stay missing, except spoons: any amount covers them.
+     * covers anything). Units that can't be compared, also not by `sizes`, stay missing, except spoons:
+     * any amount covers them.
      */
-    fun take(have: String?, want: String): Taken {
+    fun take(have: String?, want: String, sizes: Sizes? = null): Taken {
         if (have == null) return Taken(null, "", want)
-        var h = read(listOf(have))
-        var w = read(listOf(want))
+        fun size(unit: String) = sizes?.let { worth(unit, it) }
+        /** amounts in words with a known size count as that much */
+        fun amounts(q: String, spoonsAsMl: Boolean = false) = read(listOf(q), spoonsAsMl).also { a ->
+            for ((isUnit, t) in a.order.toList()) {
+                val n = (if (isUnit) null else size(t.lowercase())) ?: continue
+                a.sums[sizes!!.base] = (a.sums[sizes.base] ?: 0.0) + n
+                a.order.remove(false to t)
+            }
+        }
+        var h = amounts(have)
+        var w = amounts(want)
         if (h.hasText || h.sums.isEmpty() || w.sums.isEmpty()) return Taken(have, "", null)
         if (("ml" in h.sums && w.hasSpoons) || ("ml" in w.sums && h.hasSpoons) || (h.hasSpoons && w.hasSpoons)) {
-            h = read(listOf(have), true)
-            w = read(listOf(want), true)
+            h = amounts(have, true)
+            w = amounts(want, true)
         }
         val comma = h.comma || w.comma
         val plurals = h.plurals + w.plurals
-        val used = ArrayList<Pair<String, Double>>()
-        val missing = ArrayList<Pair<String, Double>>()
-        for ((unit, n) in w.sums) {
-            val there = h.sums[unit]
-            if (there == null) {
-                if (unit !in SPOON) missing += unit to n
-                continue
-            }
-            val took = min(there, n)
-            h.sums[unit] = there - took
-            used += unit to took
-            missing += unit to n - took
+        val used = LinkedHashMap<String, Double>()
+        val missing = LinkedHashMap<String, Double>()
+        val compared = HashSet<String>()
+        /** takes up to `n` of `unit` out of the `from` at home; returns what's still wanted */
+        fun takeOut(unit: String, n: Double, from: String, rate: Double): Double {
+            val there = h.sums.getValue(from)
+            val took = min(there, n * rate)
+            h.sums[from] = there - took
+            used[from] = (used[from] ?: 0.0) + took
+            compared += unit
+            return n - took / rate
         }
-        return Taken(ofSums(h.sums.toList(), comma, plurals).ifEmpty { null }, ofSums(used, comma, plurals), ofSums(missing, comma, plurals).ifEmpty { null })
+        // the same unit first, so that "2 + 500 g" at home gives the pieces for pieces
+        for ((unit, n) in w.sums) missing[unit] = if (unit in h.sums) takeOut(unit, n, unit, 1.0) else n
+        for (unit in missing.keys.toList()) {
+            val one = size(unit) ?: continue
+            for (from in h.sums.keys.toList()) {
+                if (from != unit) size(from)?.let { missing[unit] = takeOut(unit, missing.getValue(unit), from, one / it) }
+            }
+        }
+        missing.keys.removeAll { it in SPOON && it !in compared }
+        return Taken(ofSums(h.sums.toList(), comma, plurals).ifEmpty { null }, ofSums(used.toList(), comma, plurals), ofSums(missing.toList(), comma, plurals).ifEmpty { null })
     }
 
     /** What to buy for what's missing: whole packs ("300 g" in packs of "1 kg" → "1 kg"), whole pieces. */
-    fun roundToPack(missing: String, pack: String): String {
-        if (missing.isBlank()) return pack
+    fun roundToPack(needed: String, pack: String, sizes: Sizes? = null): String {
+        if (needed.isBlank()) return pack
+        val missing = inBuyUnit(needed, sizes, pack)
         val p = read(listOf(pack))
         var m = read(listOf(missing))
         if ("ml" in p.sums && m.hasSpoons) m = read(listOf(missing), true)
@@ -139,9 +230,10 @@ object Quantity {
     }
 
     /** What's at home after adding `amount`. No amount, or only spoons of it: just "some". */
-    fun restock(have: String?, amount: String): String {
+    fun restock(have: String?, amount: String, sizes: Sizes? = null): String {
         val a = read(listOf(amount))
         if (a.order.isEmpty() || a.onlySpoons) return if (!have.isNullOrEmpty() && a.onlySpoons && read(listOf(have)).sums.isNotEmpty()) have else ""
-        return add(listOf(have ?: "", amount))
+        val sum = add(listOf(have ?: "", amount))
+        return if (units(listOf(sum)).size > 1) inBuyUnit(sum, sizes, exact = true) else sum
     }
 }

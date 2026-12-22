@@ -175,6 +175,13 @@ data class Setting(
     override fun withDeleted(deleted: Boolean) = copy(deleted = deleted)
 }
 
+/**
+ * "1 can ≈ 400 g, 1 ≈ 100 g, bought in cans". `unit`: what it's bought in ("g", "ml", "" = pieces, "can");
+ * `base`: g or ml; `each`: how many of those one of each other unit is, or an amount in words ("a bunch").
+ */
+@Serializable
+data class Sizes(val unit: String, val base: String, val each: Map<String, Double> = emptyMap())
+
 /** One thing to buy; the id is the normalised name (`shop:milk`), see Shop.kt. */
 @Serializable
 data class ShopItem(
@@ -198,6 +205,10 @@ data class ShopItem(
     val pack: String = "",
     /** how much went in the cart */
     val buying: String? = null,
+    /** what its other units are worth, so that "2 + 500 g" adds up */
+    val sizes: Sizes? = null,
+    /** merged into this item (its id): recipes and typed text with this name mean that one */
+    val sameAs: String? = null,
     override val type: String = RecordType.SHOP_ITEM,
 ) : Rec {
     override fun stamped(updatedAt: Long, deviceId: String) = copy(updatedAt = updatedAt, deviceId = deviceId)

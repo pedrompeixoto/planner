@@ -7,6 +7,8 @@ export default defineConfig(async () => {
     plugins: [
       cloudflareTest({
         wrangler: { configPath: './wrangler.jsonc' },
+        // the AI is faked in the tests: never ask the real one
+        remoteBindings: false,
         miniflare: { bindings: { SYNC_TOKEN: 'test-token', TEST_MIGRATIONS: migrations } },
       }),
     ],

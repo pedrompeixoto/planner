@@ -6,6 +6,7 @@ import { store, sync } from '../core/app'
 import { setNotifyOn } from '../core/local'
 import { data } from '../core/derived'
 import { setSetting } from '../core/settings'
+import { organize, review } from './ai-actions'
 import { exportJson, importJson } from './backup'
 import { planFromText } from './meal-actions'
 import { addHomeText, addShopText } from './shop-actions'
@@ -108,6 +109,11 @@ def(['have'], (a) => {
   const it = id && store.peek('shopItem', id)
   if (!it) return flash('Usage: :have 1 kg rice', true)
   flash(`At home: ${it.title}${it.stock ? ' · ' + it.stock : ''}`)
+})
+def(['aisles'], () => void organize())
+def(['review'], () => {
+  setScreen('shop')
+  void review()
 })
 def(['home'], () => setScreen('home'))
 def(['plan'], (a) => planFromText(a, false))

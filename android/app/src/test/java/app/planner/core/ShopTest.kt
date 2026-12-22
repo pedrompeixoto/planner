@@ -132,15 +132,15 @@ class ShopTest {
 
     @Test fun rename() {
         val a = shop("Milk")
-        assertEquals(listOf(a.copy(title = "MILK")), Shop.rename(a, "MILK", null))
-        assertEquals(emptyList<ShopItem>(), Shop.rename(a, "Milk", null))
+        assertEquals(listOf(a.copy(title = "MILK")), Shop.rename(a, "MILK", emptyMap()))
+        assertEquals(emptyList<ShopItem>(), Shop.rename(a, "Milk", emptyMap()))
 
         val b = shop("Milk", aisle = "Dairy", timesBought = 3)
-        val (n, old) = Shop.rename(b, "oat milk", null)
+        val (n, old) = Shop.rename(b, "oat milk", emptyMap())
         assertEquals("shop:oat milk", n.id); assertEquals("Oat milk", n.title); assertEquals("Dairy", n.aisle); assertEquals(3, n.timesBought)
         assertFalse(n.deleted); assertEquals("shop:milk", old.id); assertTrue(old.deleted)
 
-        val m = Shop.rename(shop("Milk", quantity = "2", timesBought = 3), "Oat milk", shop("Oat milk", onList = false, aisle = "Dairy", timesBought = 4))[0]
+        val m = Shop.rename(shop("Milk", quantity = "2", timesBought = 3), "Oat milk", listOf(shop("Oat milk", onList = false, aisle = "Dairy", timesBought = 4)).associateBy { it.id })[0]
         assertEquals("shop:oat milk", m.id); assertTrue(m.onList); assertEquals("2", m.quantity); assertEquals("Dairy", m.aisle); assertEquals(7, m.timesBought)
     }
 

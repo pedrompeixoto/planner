@@ -9,7 +9,7 @@ import { useScreenKeys, type ListApi } from '../ui/list'
 import { formatShortDate } from '../ui/format'
 import { finish, finishDrafts, mealPlan, needs, typeDoses } from '../ui/meal-actions'
 import { RowMenu } from '../ui/RowMenu'
-import { addHomeText } from '../ui/shop-actions'
+import { addHomeText, separateMenu } from '../ui/shop-actions'
 import { askText, editor, flash, setDetails, setEditor } from '../ui/state'
 
 const ADD_KEY = 'home:new'
@@ -165,6 +165,7 @@ export function Home() {
                       { label: 'Amount left…', hint: 'q', run: () => amount(it) },
                       { label: 'Pack size…', hint: 'p', run: () => pack(it) },
                       { label: 'Aisle…', hint: '#', run: () => aisle(it) },
+                      ...separateMenu(it.id),
                       { label: 'Gone', hint: 'dd', danger: true, run: () => gone([{ id: it.id, title: it.title, item: it }]) },
                     ]}
                     onOpen={() => setCursorId(it.id)}

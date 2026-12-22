@@ -32,6 +32,7 @@ import {
   type Needs,
   type PlannedMeal,
   type RecipeDraft,
+  type ShopItems,
 } from '@planner/shared'
 import { untrack } from 'solid-js'
 import { store } from '../core/app'
@@ -45,11 +46,13 @@ import { askText, flash, setDetails } from './state'
 export const mealPlan = (): Map<string, PlannedMeal> => planMeals(store.live('meal'), store.map('recipe'))
 
 /** What the meals still to cook need. Tracked. */
-export const needs = (): Needs => mealNeeds(mealPlan(), today())
+export const needs = (): Needs => needsOf(store.map('shopItem'))
+/** The same for changed items: merging two moves what's needed. */
+export const needsOf = (items: ShopItems): Needs => mealNeeds(mealPlan(), today(), items)
 /** The shopping list. Tracked. */
 export const shopList = () => shopView(store.map('shopItem').values(), needs())
 /** Items your recipes use: kept at home once bought. */
-export const ingredientIds = () => untrack(() => recipeItems(store.live('recipe')))
+export const ingredientIds = () => untrack(() => recipeItems(store.live('recipe'), store.map('shopItem')))
 
 const context = (): MealContext =>
   untrack(() => ({ meals: store.map('meal'), recipes: store.map('recipe'), items: store.map('shopItem'), today: today() }))

@@ -84,7 +84,7 @@ data class Snapshot(
         Meals.writes(meals, shopItems, today, changes, recipeChanges)
 
     /** What the meals still to cook need, by shopping item. */
-    fun needs(today: String) = Meals.needs(Meals.plan(meals.values, recipes), today)
+    fun needs(today: String, items: Map<String, ShopItem> = shopItems) = Meals.needs(Meals.plan(meals.values, recipes), today, items)
 
     val rolloverDefault: Boolean
         get() = (settings["rolloverDefault"]?.takeIf { !it.deleted }?.value as? JsonPrimitive)?.booleanOrNull ?: true

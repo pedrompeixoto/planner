@@ -99,6 +99,8 @@ export type DetailsTarget = { kind: 'task'; id: string } | { kind: 'agenda'; key
   | { kind: 'meal'; date: LocalDate; slot: MealSlot; pick?: boolean }
   | { kind: 'leftovers'; id: string }
   | { kind: 'recipe'; id: string }
+  /** what the AI suggests for the shopping list */
+  | { kind: 'review' }
 export const [details, setDetails] = createSignal<DetailsTarget | null>(null)
 
 export type Mode = 'NORMAL' | 'INSERT' | 'COMMAND' | 'SEARCH'

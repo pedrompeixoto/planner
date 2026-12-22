@@ -21,6 +21,30 @@ object Shop {
     /** Same name → same record, so two devices adding "milk" offline converge on one item. */
     fun id(name: String) = "shop:" + normalize(name).take(TITLE_MAX)
 
+    /**
+     * The item an id stands for: itself, or the one it was merged into (`sameAs`). A merge ends when that
+     * one is forgotten. Two devices that merged the same two the other way round agree on one of them.
+     */
+    fun mainId(items: Map<String, ShopItem>, id: String): String {
+        val path = arrayListOf(id)
+        while (true) {
+            val to = items[path.last()]?.takeIf { !it.deleted }?.sameAs?.let { items[it] }?.takeIf { !it.deleted } ?: return path.last()
+            val loop = path.indexOf(to.id)
+            if (loop >= 0) return path.drop(loop).min()
+            path += to.id
+        }
+    }
+
+    /** The record for a typed name, following merges. */
+    fun find(items: Map<String, ShopItem>, name: String): ShopItem? = items[mainId(items, id(name))]
+
+    /** The items merged into this one. */
+    fun mergedInto(items: Map<String, ShopItem>, id: String): List<ShopItem> =
+        items.values.filter { !it.deleted && it.sameAs == id && it.id != id }.sortedBy { it.title }
+
+    /** Ends a merge: the name is an item of its own again. What was at home stays with the other. */
+    fun separate(it: ShopItem) = it.copy(sameAs = null)
+
     private fun capitalize(s: String) = s.replaceFirstChar { it.uppercase() }
 
     data class Input(val title: String, val quantity: String?, val aisle: String?)
@@ -71,12 +95,15 @@ object Shop {
         return Input(capitalize(s.replace(SPACES, " ").trim()).take(TITLE_MAX), quantity, aisle)
     }
 
+    /** As typed, or the item's own name if what's typed was merged into it. */
+    private fun titleFor(typed: String, known: ShopItem?) = if (known != null && known.id != id(typed)) known.title else typed
+
     /** The preview line while typing: "🛒 Milk · 2 · Dairy". */
     fun describe(text: String, existing: ShopItem?): String {
         val p = parse(text)
         if (p.title.isEmpty()) return ""
         val known = existing?.takeIf { !it.deleted }
-        return listOf("🛒 " + p.title, p.quantity ?: known?.quantity ?: "", p.aisle ?: known?.aisle ?: "")
+        return listOf("🛒 " + titleFor(p.title, known), p.quantity ?: known?.quantity ?: "", p.aisle ?: known?.aisle ?: "")
             .filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
@@ -97,11 +124,15 @@ object Shop {
     /** The line for an item and / or a need; null when there's nothing to buy. */
     fun row(record: ShopItem?, need: Ingredient?): Row? {
         val known = record?.takeIf { !it.deleted }
-        val missing = need?.let { Quantity.take(known?.stock, it.quantity).missing }
+        val short = need?.let { Quantity.take(known?.stock, it.quantity, known?.sizes).missing }
         val item = known ?: ShopItem(id = (need ?: return null).id, title = need.title, aisle = need.aisle, onList = false)
-        if (!item.onList && !item.inCart && missing == null) return null
+        if (!item.onList && !item.inCart && short == null) return null
+        val missing = short?.let { Quantity.inBuyUnit(it, item.sizes, item.pack) }
         val amount = if (item.inCart) item.buying ?: item.quantity
-            else Quantity.add(listOf(if (item.onList) item.quantity else "", if (missing == null) "" else Quantity.roundToPack(missing, item.pack)))
+            else Quantity.add(listOf(
+                if (item.onList) Quantity.inBuyUnit(item.quantity, item.sizes, item.pack) else "",
+                if (missing == null) "" else Quantity.roundToPack(missing, item.pack, item.sizes),
+            ))
         return Row(if (item.aisle.isEmpty() && need != null) item.copy(aisle = need.aisle) else item, amount, missing)
     }
 
@@ -135,7 +166,7 @@ object Shop {
         val q = normalize(parse(text).title)
         if (q.isEmpty()) return emptyList()
         return items.mapNotNull { it ->
-            if (it.deleted || it.onList) return@mapNotNull null
+            if (it.deleted || it.onList || it.sameAs != null) return@mapNotNull null
             val n = normalize(it.title)
             if (n == q) return@mapNotNull null
             val rank = if (n.startsWith(q)) 0 else if (n.split(" ").any { w -> w.startsWith(q) }) 1 else return@mapNotNull null
@@ -147,18 +178,18 @@ object Shop {
     /** `draft` = what to write (null: nothing changes); `already` = it was on the list. */
     data class AddResult(val draft: ShopItem?, val already: Boolean, val id: String)
 
-    /** Puts typed text on the list; `existing` is the record at `id(title)`, if any. */
+    /** Puts typed text on the list; `existing` is the record for that name, if any ([find]). */
     fun add(text: String, existing: ShopItem?, now: Long): AddResult {
         val p = parse(text)
-        val id = id(p.title)
-        if (p.title.isEmpty()) return AddResult(null, false, id)
         val known = existing?.takeIf { !it.deleted }
+        val id = known?.id ?: id(p.title)
+        if (p.title.isEmpty()) return AddResult(null, false, id)
         if (known != null && known.onList) {
             val changed = (p.quantity != null && p.quantity != known.quantity) || (p.aisle != null && p.aisle != known.aisle)
             return AddResult(if (changed) known.copy(quantity = p.quantity ?: known.quantity, aisle = p.aisle ?: known.aisle) else null, true, id)
         }
         if (known != null) return AddResult(
-            known.copy(title = p.title, quantity = p.quantity ?: known.quantity, aisle = p.aisle ?: known.aisle,
+            known.copy(title = titleFor(p.title, known), sameAs = null, quantity = p.quantity ?: known.quantity, aisle = p.aisle ?: known.aisle,
                 onList = true, inCart = false, cartedAt = null, buying = null, addedAt = now),
             false, id,
         )
@@ -176,12 +207,12 @@ object Shop {
     fun remove(it: ShopItem) = it.copy(onList = false, inCart = false, cartedAt = null, buying = null)
 
     /** Off the list because it's there already: what the meals miss is added to what's at home. */
-    fun haveAtHome(r: Row) = remove(r.item).copy(stock = if (r.missing == null) r.item.stock else Quantity.restock(r.item.stock, r.missing))
+    fun haveAtHome(r: Row) = remove(r.item).copy(stock = if (r.missing == null) r.item.stock else Quantity.restock(r.item.stock, r.missing, r.item.sizes))
 
     /** Bought: off the list, counted for suggestions, and at home if a recipe uses it (or it's kept there already). */
     fun checkOut(it: ShopItem, ingredients: Set<String>) = remove(it).copy(
         timesBought = it.timesBought + 1,
-        stock = if (it.id in ingredients || it.stock != null) Quantity.restock(it.stock, it.buying ?: it.quantity) else null,
+        stock = if (it.id in ingredients || it.stock != null) Quantity.restock(it.stock, it.buying ?: it.quantity, it.sizes) else null,
     )
 
     private fun inCart(items: Collection<ShopItem>) = items.filter { !it.deleted && it.inCart }
@@ -218,7 +249,7 @@ object Shop {
         val known = existing?.takeIf { !it.deleted } ?: ShopItem(id = id(p.title), title = p.title, onList = false, addedAt = now, createdAt = now)
         return known.copy(
             aisle = p.aisle ?: known.aisle,
-            stock = if (p.quantity == null && known.stock != null) known.stock else Quantity.restock(known.stock, p.quantity ?: ""),
+            stock = if (p.quantity == null && known.stock != null) known.stock else Quantity.restock(known.stock, p.quantity ?: "", known.sizes),
         )
     }
 
@@ -226,18 +257,22 @@ object Shop {
     fun setStock(it: ShopItem, stock: String?) = it.copy(stock = stock?.let { s -> Quantity.add(listOf(s)) })
     fun setPack(it: ShopItem, pack: String) = it.copy(pack = Quantity.add(listOf(pack)))
 
-    /** Renaming changes the id: the item under its new name + the old one tombstoned; onto a known item, merged. */
-    fun rename(it: ShopItem, title: String, target: ShopItem?): List<ShopItem> {
+    /** Renaming changes the id: the item under its new name + the old one tombstoned; onto a known item, merged. What was merged into it follows. */
+    fun rename(it: ShopItem, title: String, items: Map<String, ShopItem>): List<ShopItem> {
         val name = capitalize(title.replace(SPACES, " ").trim()).take(TITLE_MAX)
         if (name.isEmpty()) return emptyList()
-        val id = id(name)
+        var id = id(name)
         if (id == it.id) return if (name == it.title) emptyList() else listOf(it.copy(title = name))
-        val gone = it.copy(deleted = true)
-        val t = target?.takeIf { !it.deleted } ?: return listOf(it.copy(id = id, title = name), gone)
+        // a name merged into another item means that one, unless that's the item being renamed
+        mainId(items, id).let { main -> if (main != it.id) id = main }
+        val gone = listOf(it.copy(deleted = true)) + mergedInto(items, it.id).filter { x -> x.id != id }.map { x -> x.copy(sameAs = id) }
+        val t = items[id]?.takeIf { !it.deleted } ?: return listOf(it.copy(id = id, title = name)) + gone
         val fromIt = it.onList || !t.onList
         return listOf(
             t.copy(
-                title = name,
+                title = titleFor(name, t),
+                sameAs = null,
+                sizes = it.sizes ?: t.sizes,
                 quantity = it.quantity.ifEmpty { t.quantity },
                 aisle = it.aisle.ifEmpty { t.aisle },
                 note = it.note.ifEmpty { t.note },
@@ -251,7 +286,6 @@ object Shop {
                 addedAt = if (fromIt) it.addedAt else t.addedAt,
                 createdAt = minOf(it.createdAt, t.createdAt),
             ),
-            gone,
-        )
+        ) + gone
     }
 }

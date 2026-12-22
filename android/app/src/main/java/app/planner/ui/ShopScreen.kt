@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.planner.R
+import app.planner.core.Quantity
 import app.planner.core.Shop
 import dev.chrisbanes.haze.HazeState
 
@@ -77,7 +79,7 @@ import dev.chrisbanes.haze.HazeState
 fun ShopScreen(app: AppState) {
     val t = LocalTokens.current
     val snap by app.repo.state.collectAsState()
-    val needs = remember(snap.meals, snap.recipes, app.today) { snap.needs(app.today) }
+    val needs = remember(snap.meals, snap.recipes, snap.shopItems, app.today) { snap.needs(app.today) }
     val v = remember(snap.shopItems, needs) { Shop.view(snap.shopItems.values, needs) }
     var editing by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -85,10 +87,21 @@ fun ShopScreen(app: AppState) {
     /** What the planned meals miss would come straight back, so it's only taken off if it's at home already. */
     val remove = { r: Shop.Row -> if (r.missing != null) asking = r else app.commit(listOf(Shop.remove(r.item)), "removed ${r.title}") }
     val now = { app.repo.now() }
+    val ai = app.shopAi
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (v.toBuy > 0) "${v.toBuy} to buy" else "Nothing to buy", Modifier.weight(1f), color = t.muted, fontSize = 13.sp)
+            if (v.toBuy > 0) TextButton(onClick = { ai.review() }, enabled = ai.asking == null) {
+                Text(
+                    when {
+                        ai.asking == ShopAi.Asking.REVIEW -> "Reviewing…"
+                        ai.suggestions.isNotEmpty() -> "Open review (${ai.suggestions.size})"
+                        else -> "Review list"
+                    },
+                    color = t.muted,
+                )
+            }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more), "More", tint = t.muted) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = t.surface) {
@@ -111,7 +124,15 @@ fun ShopScreen(app: AppState) {
         )
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
             v.aisles.forEach { a ->
-                item(key = "aisle:" + a.name) { SectionTitle(a.name.ifEmpty { "Other" }) }
+                item(key = "aisle:" + a.name) {
+                    if (a.name.isNotEmpty()) SectionTitle(a.name)
+                    else Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { SectionTitle("Other") }
+                        TextButton(onClick = { ai.organize() }, Modifier.padding(top = 8.dp), enabled = ai.asking == null) {
+                            Text(if (ai.asking == ShopAi.Asking.AISLES) "Organizing…" else "Organize with AI", color = t.muted)
+                        }
+                    }
+                }
                 items(a.items, key = { it.id }) { ShopRow(app, it, Modifier.animateItem(), onLong = { editing = it.id }, onRemove = remove) { app.repo.commit(listOf(Shop.toggleCart(it.item, now(), it.amount)), "in the cart") } }
             }
             if (v.cart.isNotEmpty()) {
@@ -128,6 +149,7 @@ fun ShopScreen(app: AppState) {
         }
     }
     editing?.let { id -> Shop.row(snap.shopItems[id], needs[id])?.let { ShopSheet(app, it, remove) { editing = null } } }
+    if (ai.open) ReviewSheet(app)
     asking?.let { r ->
         AlertDialog(
             onDismissRequest = { asking = null },
@@ -214,6 +236,9 @@ private fun ShopSheet(app: AppState, row: Shop.Row, onRemove: (Shop.Row) -> Unit
     var title by remember { mutableStateOf(it.title) }
     var quantity by remember { mutableStateOf(Shop.rowQuantity(row)) }
     var pack by remember { mutableStateOf(it.pack) }
+    val sizesWere = remember { Quantity.describe(it.sizes) }
+    var sizes by remember { mutableStateOf(sizesWere) }
+    val readSizes = if (sizes.trim() == sizesWere) Quantity.Read(true, it.sizes) else Quantity.parseSizes(sizes, it.sizes)
     var aisle by remember { mutableStateOf(it.aisle) }
     var note by remember { mutableStateOf(it.note) }
     val aisles = remember { Shop.aisles(all) }
@@ -221,13 +246,16 @@ private fun ShopSheet(app: AppState, row: Shop.Row, onRemove: (Shop.Row) -> Unit
     fun save() {
         onClose()
         val q = quantity.trim()
-        val fields = Shop.setPack(if (q != Shop.rowQuantity(row)) Shop.setRowQuantity(row, q, app.repo.now()) else it, pack).copy(aisle = aisle.trim(), note = note.trim())
-        val renamed = if (title.trim() != it.title) Shop.rename(fields, title, app.repo.state.value.shopItems[Shop.id(title)]) else emptyList()
+        val fields = Shop.setPack(if (q != Shop.rowQuantity(row)) Shop.setRowQuantity(row, q, app.repo.now()) else it, pack).copy(
+            aisle = aisle.trim(), note = note.trim(),
+            sizes = if (readSizes.ok) readSizes.sizes else it.sizes, // half-typed: as it was
+        )
+        val renamed = if (title.trim() != it.title) Shop.rename(fields, title, app.repo.state.value.shopItems) else emptyList()
         val out = renamed.ifEmpty { if (fields != it) listOf(fields) else emptyList() }
         if (out.isNotEmpty()) app.repo.commit(out, "saved")
     }
     ModalBottomSheet(onDismissRequest = { save() }, sheetState = sheet, containerColor = t.surface) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(title, { title = it }, Modifier.weight(1f), label = { Text("Item") }, singleLine = true, enabled = !planned)
                 OutlinedTextField(quantity, { quantity = it }, Modifier.width(110.dp), label = { Text("Quantity") }, singleLine = true)
@@ -239,6 +267,11 @@ private fun ShopSheet(app: AppState, row: Shop.Row, onRemove: (Shop.Row) -> Unit
             OutlinedTextField(
                 pack, { pack = it }, Modifier.fillMaxWidth(), label = { Text("Sold in packs of") }, singleLine = true,
                 placeholder = { Text("e.g. 1 kg, or 6") },
+            )
+            OutlinedTextField(
+                sizes, { sizes = it }, Modifier.fillMaxWidth(), label = { Text("Sizes") }, singleLine = true, isError = !readSizes.ok,
+                placeholder = { Text("e.g. 1 = 125 g, 1 can = 400 g") },
+                supportingText = if (readSizes.ok) null else ({ Text("Write it like: 1 can = 400 g, 1 = 100 g") }),
             )
             Text("Aisle", color = t.muted, fontSize = 12.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -261,7 +294,16 @@ private fun ShopSheet(app: AppState, row: Shop.Row, onRemove: (Shop.Row) -> Unit
                 else "Remove takes it off the list; it's still suggested next time. Forget removes it for good.",
                 color = t.muted, fontSize = 12.sp,
             )
+            SeparateButtons(app, it.id, onClose)
         }
+    }
+}
+
+/** What was merged into an item, each to be made an item of its own again. */
+@Composable
+fun SeparateButtons(app: AppState, id: String, onDone: () -> Unit) {
+    Shop.mergedInto(app.repo.state.value.shopItems, id).forEach { x ->
+        OutlinedButton(onClick = { onDone(); app.commit(listOf(Shop.separate(x)), "${x.title} is an item of its own again") }) { Text("Separate ${x.title}") }
     }
 }
 
@@ -276,7 +318,7 @@ fun ShopSuggestions(app: AppState, haze: HazeState, text: String, onPicked: () -
     if (text.isBlank()) return
     val p = Shop.parse(text)
     val sugg = remember(snap.shopItems, text) { Shop.suggest(snap.shopItems.values, text) }
-    val line = Shop.describe(text, snap.shopItems[Shop.id(p.title)])
+    val line = Shop.describe(text, Shop.find(snap.shopItems, p.title))
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (sugg.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             sugg.forEach { s ->

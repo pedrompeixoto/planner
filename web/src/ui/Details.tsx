@@ -9,6 +9,7 @@ import { formatLongDate } from './format'
 import { LeftoversPanel } from './LeftoversPanel'
 import { MealPanel } from './MealPanel'
 import { RecipePanel } from './RecipePanel'
+import { ReviewPanel } from './ReviewPanel'
 import { panelKeys } from './panel'
 import { editInst, repeatCommand } from './agenda-actions'
 import { flash, setDetails, type DetailsTarget } from './state'
@@ -45,6 +46,9 @@ export function Details(props: { target: DetailsTarget }) {
         </Match>
         <Match when={props.target.kind === 'recipe'}>
           <RecipePanel id={(props.target as { id: string }).id} />
+        </Match>
+        <Match when={props.target.kind === 'review'}>
+          <ReviewPanel />
         </Match>
       </Switch>
     </div>

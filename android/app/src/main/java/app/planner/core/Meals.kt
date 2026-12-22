@@ -220,16 +220,17 @@ object Meals {
 
     // ---- what the plan needs, and cooking --------------------------------------------
 
-    /** Everything the meals still to cook from today on need, added up, by shopping item. */
-    fun needs(plan: Map<String, Planned>, today: String): Map<String, Shop.Ingredient> {
+    /** Everything the meals still to cook from today on need, added up, by shopping item (merged ones together). */
+    fun needs(plan: Map<String, Planned>, today: String, items: Map<String, ShopItem> = emptyMap()): Map<String, Shop.Ingredient> {
         val out = LinkedHashMap<String, Shop.Ingredient>()
         val parsed = HashMap<String, List<Shop.Ingredient>>()
         for (p in plan.values.sortedWith { a, b -> inOrder.compare(a.meal, b.meal) }) {
             if (p.meal.kind != "cook" || p.meal.cooked || p.meal.date < today || p.recipe == null) continue
             for (g in parsed.getOrPut(p.recipe.id) { ingredients(p.recipe.ingredients) }) {
-                val had = out[g.id]
-                out[g.id] = Shop.Ingredient(
-                    g.id, had?.title ?: g.title, Quantity.add(listOf(had?.quantity ?: "", Quantity.scale(g.quantity, p.doses))),
+                val id = Shop.mainId(items, g.id)
+                val had = out[id]
+                out[id] = Shop.Ingredient(
+                    id, had?.title ?: if (id == g.id) g.title else items.getValue(id).title, Quantity.add(listOf(had?.quantity ?: "", Quantity.scale(g.quantity, p.doses))),
                     had?.aisle?.ifEmpty { null } ?: g.aisle,
                 )
             }
@@ -238,8 +239,8 @@ object Meals {
     }
 
     /** The shopping items your recipes use: what's kept at home once bought. */
-    fun items(recipes: Collection<Recipe>): Set<String> =
-        recipes.filter { !it.deleted }.flatMapTo(HashSet()) { r -> ingredients(r.ingredients).map { it.id } }
+    fun items(recipes: Collection<Recipe>, items: Map<String, ShopItem> = emptyMap()): Set<String> =
+        recipes.filter { !it.deleted }.flatMapTo(HashSet()) { r -> ingredients(r.ingredients).map { Shop.mainId(items, it.id) } }
 
     /**
      * Everything to write for a change to the plan or to recipes: a cooked meal that's changed, emptied
@@ -264,7 +265,8 @@ object Meals {
 
     /** Puts what a meal took back at home, into `items`. */
     private fun giveBack(used: Map<String, String>, haveItems: Map<String, ShopItem>, items: MutableMap<String, ShopItem>) {
-        for ((id, amount) in used) {
+        for ((usedId, amount) in used) {
+            val id = Shop.mainId(haveItems, usedId)
             val it = (items[id] ?: haveItems[id])?.takeIf { x -> !x.deleted } ?: continue
             // "some" stays "some"
             if (it.stock != "") items[id] = it.copy(stock = Quantity.add(listOf(it.stock ?: "", amount)))
@@ -275,11 +277,12 @@ object Meals {
     private fun cooked(p: Planned, doses: Int, haveItems: Map<String, ShopItem>, items: MutableMap<String, ShopItem> = LinkedHashMap()): List<Rec> {
         val used = LinkedHashMap<String, String>()
         for (g in p.recipe?.let { ingredients(it.ingredients) } ?: emptyList()) {
-            val it = (items[g.id] ?: haveItems[g.id])?.takeIf { x -> !x.deleted } ?: continue
-            val t = Quantity.take(it.stock, Quantity.scale(g.quantity, doses))
+            val id = Shop.mainId(haveItems, g.id)
+            val it = (items[id] ?: haveItems[id])?.takeIf { x -> !x.deleted } ?: continue
+            val t = Quantity.take(it.stock, Quantity.scale(g.quantity, doses), it.sizes)
             if (t.used.isEmpty()) continue
-            used[g.id] = t.used
-            items[g.id] = it.copy(stock = t.left)
+            used[id] = Quantity.add(listOf(used[id] ?: "", t.used))
+            items[id] = it.copy(stock = t.left)
         }
         return listOf(p.meal.copy(cooked = true, used = used, doses = doses, finished = false)) + items.values
     }

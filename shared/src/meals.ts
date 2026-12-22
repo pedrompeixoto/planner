@@ -4,7 +4,7 @@
 
 import { addDays, startOfWeek, weekday } from './dates'
 import { addQuantities, scaleQuantity, takeQuantity } from './quantity'
-import { parseShopInput, shopItemId, type Ingredient, type Needs, type ShopDraft } from './shop'
+import { mainItemId, NO_ITEMS, parseShopInput, shopItemId, type Ingredient, type Needs, type ShopDraft, type ShopItems } from './shop'
 import type { LocalDate, Meal, MealSlot, Recipe, ShopItem } from './types'
 
 export const MEAL_SLOTS: MealSlot[] = ['breakfast', 'lunch', 'dinner']
@@ -284,8 +284,8 @@ export function autoPlanFrom(today: LocalDate, day: number, last: LocalDate | nu
 
 // ---- what the plan needs, and cooking ------------------------------------------------
 
-/** Everything the meals still to cook from today on need, added up. */
-export function mealNeeds(plan: ReadonlyMap<string, PlannedMeal>, today: LocalDate): Needs {
+/** Everything the meals still to cook from today on need, added up by shopping item (merged ones together). */
+export function mealNeeds(plan: ReadonlyMap<string, PlannedMeal>, today: LocalDate, items: ShopItems = NO_ITEMS): Needs {
   const out = new Map<string, Ingredient>()
   const parsed = new Map<RecipeDraft, Ingredient[]>()
   for (const p of [...plan.values()].sort((a, b) => inOrder(a.meal, b.meal))) {
@@ -293,10 +293,11 @@ export function mealNeeds(plan: ReadonlyMap<string, PlannedMeal>, today: LocalDa
     let lines = parsed.get(p.recipe)
     if (!lines) parsed.set(p.recipe, (lines = parseIngredients(p.recipe.ingredients)))
     for (const g of lines) {
-      const had = out.get(g.id)
-      out.set(g.id, {
-        id: g.id,
-        title: had?.title ?? g.title,
+      const id = mainItemId(items, g.id)
+      const had = out.get(id)
+      out.set(id, {
+        id,
+        title: had?.title ?? (id === g.id ? g.title : items.get(id)!.title),
         quantity: addQuantities([had?.quantity ?? '', scaleQuantity(g.quantity, p.doses)]),
         aisle: had?.aisle || g.aisle,
       })
@@ -306,9 +307,9 @@ export function mealNeeds(plan: ReadonlyMap<string, PlannedMeal>, today: LocalDa
 }
 
 /** The shopping items your recipes use: what's kept at home once bought. */
-export function recipeItems(recipes: Iterable<RecipeDraft>): Set<string> {
+export function recipeItems(recipes: Iterable<RecipeDraft>, items: ShopItems = NO_ITEMS): Set<string> {
   const out = new Set<string>()
-  for (const r of recipes) if (!r.deleted) for (const g of parseIngredients(r.ingredients)) out.add(g.id)
+  for (const r of recipes) if (!r.deleted) for (const g of parseIngredients(r.ingredients)) out.add(mainItemId(items, g.id))
   return out
 }
 
@@ -344,7 +345,8 @@ type Writes = (MealDraft | RecipeDraft | ShopDraft)[]
 
 /** Puts what a meal took back at home, into `items`. */
 function giveBack(c: MealContext, used: Record<string, string>, items: Map<string, ShopDraft>) {
-  for (const [id, amount] of Object.entries(used)) {
+  for (const [usedId, amount] of Object.entries(used)) {
+    const id = mainItemId(c.items, usedId)
     const it = items.get(id) ?? c.items.get(id)
     if (!it || it.deleted) continue
     // "some" stays "some"
@@ -356,12 +358,13 @@ function giveBack(c: MealContext, used: Record<string, string>, items: Map<strin
 function cooked(c: MealContext, p: PlannedMeal, doses: number, items = new Map<string, ShopDraft>()): Writes {
   const used: Record<string, string> = {}
   for (const g of p.recipe ? parseIngredients(p.recipe.ingredients) : []) {
-    const it = items.get(g.id) ?? c.items.get(g.id)
+    const id = mainItemId(c.items, g.id)
+    const it = items.get(id) ?? c.items.get(id)
     if (!it || it.deleted) continue
-    const t = takeQuantity(it.stock ?? null, scaleQuantity(g.quantity, doses))
+    const t = takeQuantity(it.stock ?? null, scaleQuantity(g.quantity, doses), it.sizes)
     if (!t.used) continue
-    used[g.id] = t.used
-    items.set(g.id, { ...it, stock: t.left })
+    used[id] = addQuantities([used[id] ?? '', t.used])
+    items.set(id, { ...it, stock: t.left })
   }
   return [{ ...p.meal, cooked: true, used, doses, finished: false }, ...items.values()]
 }

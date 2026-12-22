@@ -171,19 +171,19 @@ describe('cart', () => {
 describe('renameShopItem', () => {
   it('only the spelling: same record', () => {
     const a = shop('Milk')
-    expect(renameShopItem(a, 'MILK', undefined)).toEqual([{ ...a, title: 'MILK' }])
-    expect(renameShopItem(a, 'Milk', undefined)).toEqual([])
+    expect(renameShopItem(a, 'MILK', new Map())).toEqual([{ ...a, title: 'MILK' }])
+    expect(renameShopItem(a, 'Milk', new Map())).toEqual([])
   })
   it('a new name: new record, old one tombstoned', () => {
     const a = shop('Milk', { aisle: 'Dairy', timesBought: 3 })
-    const [n, old] = renameShopItem(a, 'oat milk', undefined)
+    const [n, old] = renameShopItem(a, 'oat milk', new Map())
     expect(n).toMatchObject({ id: 'shop:oat milk', title: 'Oat milk', aisle: 'Dairy', timesBought: 3, deleted: false })
     expect(old).toMatchObject({ id: 'shop:milk', deleted: true })
   })
   it('onto a known item: merged', () => {
     const a = shop('Milk', { quantity: '2', timesBought: 3 })
     const t = shop('Oat milk', { onList: false, aisle: 'Dairy', timesBought: 4 })
-    const [m] = renameShopItem(a, 'Oat milk', t)
+    const [m] = renameShopItem(a, 'Oat milk', new Map([[t.id, t]]))
     expect(m).toMatchObject({ id: 'shop:oat milk', onList: true, quantity: '2', aisle: 'Dairy', timesBought: 7 })
   })
 })

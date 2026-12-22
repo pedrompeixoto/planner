@@ -129,6 +129,10 @@ The list goes aisle by aisle, then "In the cart". The cursor runs over the items
 | `dd` | Remove from the list (kept for suggestions; `u` undoes) |
 | `C` | Clear the cart: bought, off the list |
 
+**Organize with AI** on the Other heading (`:aisles`) picks an aisle for items without one. **Review list** at
+the top (`:review`) suggests merges and sizes in a panel: `Space` unticks a line, `Enter` applies, `Esc` cancels.
+The `⋯` menu has Sizes… and, for merged items, Separate.
+
 ## Meals (`6`)
 
 A row per day, a column per meal, from today to the end of the week after next.
@@ -182,6 +186,8 @@ Grouped by meal; a recipe that suits several has a row under each. Ingredients a
 | `:have 1 kg rice` | Add to what's at home |
 | `:plan 2026-12-28` / `:replan …` | Generate / regenerate two weeks from that date (none = next Monday) |
 | `:forget` | Shop: forget the selected item for good (no more suggestions) |
+| `:aisles` | Shop: pick an aisle with AI for items without one |
+| `:review` | Shop: merge the same thing under two names, and make amounts add up, with AI |
 | `:uncheck` | Shop: take everything back out of the cart |
 | `:notify on` / `:notify off` | Reminders on this browser |
 

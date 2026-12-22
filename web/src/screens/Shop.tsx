@@ -2,8 +2,10 @@ import {
   checkOut,
   clearCart,
   describeShopInput,
+  describeSizes,
   haveAtHome,
   parseShopInput,
+  parseSizes,
   removeFromShopList,
   renameShopItem,
   rowQuantity,
@@ -17,14 +19,15 @@ import {
   type ShopItem,
   type ShopRow,
 } from '@planner/shared'
-import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { store } from '../core/app'
+import { asking, organize, review, suggestions as reviewed } from '../ui/ai-actions'
 import { useCommands } from '../ui/commands'
 import { InlineEdit } from '../ui/InlineEdit'
 import { useScreenKeys, type ListApi } from '../ui/list'
 import { RowMenu, type MenuItem } from '../ui/RowMenu'
 import { ingredientIds, shopList } from '../ui/meal-actions'
-import { addShopText } from '../ui/shop-actions'
+import { addShopText, itemNamed, separateMenu } from '../ui/shop-actions'
 import { askConfirm, askText, editor, flash, setEditor, setQuickPreview } from '../ui/state'
 
 const ADD_KEY = 'shop:new'
@@ -46,7 +49,7 @@ export function Shop() {
   const suggestions = createMemo(() => (editor()?.key === ADD_KEY ? suggestShopItems(all(), typed()) : []))
   const preview = (text: string) => {
     setTyped(text)
-    const line = describeShopInput(text, store.peek('shopItem', shopItemId(parseShopInput(text).title)))
+    const line = describeShopInput(text, itemNamed(parseShopInput(text).title))
     setQuickPreview(line ? { parts: [line], problems: [] } : null)
   }
   const added = (id: string | null) => {
@@ -141,9 +144,19 @@ export function Shop() {
       field,
     )
   }
+  /** What a can or a piece of it is worth, so that its amounts add up. */
+  async function setSizes(r: ShopRow) {
+    const was = describeSizes(r.item.sizes)
+    const v = await askText('Sizes (e.g. 1 = 125 g, 1 can = 400 g):', was)
+    if (v === null || v.trim() === was) return
+    const sizes = parseSizes(v, r.item.sizes)
+    if (sizes === undefined) return flash(`Write sizes like: 1 = 125 g, 1 can = 400 g (all in g, or all in ml)`, true)
+    const x = rows().find((y) => y.id === r.id)
+    if (x) write([{ ...x.item, sizes }], 'sizes')
+  }
   function rename(r: ShopRow, title: string) {
     if (r.missing !== null && shopItemId(title) !== r.id) return flash(`${r.title} is in a recipe: rename it there`, true)
-    const drafts = renameShopItem(r.item, title, store.peek('shopItem', shopItemId(title)))
+    const drafts = renameShopItem(r.item, title, untrack(() => store.map('shopItem')))
     if (!drafts.length) return
     write(drafts, 'rename')
     setCursorId(drafts[0]!.id)
@@ -198,6 +211,8 @@ export function Shop() {
     { label: 'Aisle…', hint: '#', run: () => void setField(it, 'aisle') },
     { label: 'Note…', hint: '⏎', run: () => void setField(it, 'note') },
     { label: 'Pack size…', hint: 'p', run: () => void setField(it, 'pack') },
+    { label: 'Sizes…', run: () => void setSizes(it) },
+    ...separateMenu(it.id),
     ...(it.item.inCart ? [{ label: 'Bought', run: () => bought(it) }] : []),
     { label: it.missing === null ? 'Remove from list' : 'Have it at home', hint: 'dd', run: () => void remove([it]) },
     { label: 'Forget item', hint: ':forget', danger: true, run: () => forget(it) },
@@ -238,6 +253,16 @@ export function Shop() {
       <header class="screen-head">
         <h1>Shop</h1>
         <span class="muted">{view().toBuy ? `${view().toBuy} to buy` : 'Nothing to buy'}</span>
+        <Show when={view().toBuy}>
+          <button
+            class="head-link"
+            disabled={asking() !== null}
+            onClick={() => void review()}
+            title="Merge the same ingredient under two names, and make amounts add up (:review)"
+          >
+            {asking() === 'review' ? 'Reviewing…' : reviewed().length ? `Open review (${reviewed().length})` : 'Review list'}
+          </button>
+        </Show>
       </header>
       <Show
         when={editor()?.key === ADD_KEY}
@@ -282,7 +307,14 @@ export function Shop() {
       <For each={view().aisles}>
         {(a) => (
           <>
-            <h3 class="section">{a.name || 'Other'}</h3>
+            <Show when={!a.name} fallback={<h3 class="section">{a.name}</h3>}>
+              <h3 class="section cart-head">
+                Other
+                <button class="head-link" disabled={asking() !== null} onClick={() => void organize()} title="Pick an aisle for each of these (:aisles)">
+                  {asking() === 'aisles' ? 'Organizing…' : 'Organize with AI'}
+                </button>
+              </h3>
+            </Show>
             <For each={a.items}>{(it) => <Row it={it} />}</For>
           </>
         )}

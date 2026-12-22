@@ -430,7 +430,7 @@ private fun HomeTab(app: AppState) {
     val t = LocalTokens.current
     val snap by app.repo.state.collectAsState()
     val aisles = remember(snap.shopItems) { Shop.home(snap.shopItems.values) }
-    val needs = remember(snap.meals, snap.recipes, app.today) { snap.needs(app.today) }
+    val needs = remember(snap.meals, snap.recipes, snap.shopItems, app.today) { snap.needs(app.today) }
     val plan = remember(snap.meals, snap.recipes) { Meals.plan(snap.meals.values, snap.recipes) }
     val left = remember(plan) { Meals.leftovers(plan) }
     var editing by remember { mutableStateOf<String?>(null) }
@@ -543,6 +543,7 @@ private fun HomeSheet(app: AppState, item: ShopItem, needed: Boolean, onClose: (
                 Button(onClick = { save() }) { Text("Save") }
             }
             Text("Gone: finished, or it went bad. If coming meals need it, it goes back on the shopping list.", color = t.muted, fontSize = 12.sp)
+            SeparateButtons(app, item.id, onClose)
         }
     }
 }

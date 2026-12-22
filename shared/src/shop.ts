@@ -3,7 +3,7 @@
 // a recipe puts it at home. Every item ever bought is remembered for suggestions. Pure, shared by web and Android (android/.../core/Shop.kt).
 // See spec/data-model.md "ShopItem" and plans/shopping-list.md.
 
-import { addQuantities, restock, roundToPack, takeQuantity } from './quantity'
+import { addQuantities, inBuyUnit, restock, roundToPack, takeQuantity } from './quantity'
 import type { ShopItem } from './types'
 
 /** A shopping item as written by a client (the store stamps updatedAt / deviceId). */
@@ -21,6 +21,37 @@ export function normalizeShopName(s: string): string {
 
 /** Same name → same record, so two devices adding "milk" offline converge on one item. */
 export const shopItemId = (name: string) => `shop:${normalizeShopName(name).slice(0, SHOP_TITLE_MAX)}`
+
+export type ShopItems = ReadonlyMap<string, ShopItem>
+export const NO_ITEMS: ShopItems = new Map()
+
+/**
+ * The item an id stands for: itself, or the one it was merged into (`sameAs`). A merge ends when that one
+ * is forgotten. Two devices that merged the same two the other way round agree on one of them.
+ */
+export function mainItemId(items: ShopItems, id: string): string {
+  const path = [id]
+  for (;;) {
+    const at = path[path.length - 1]!
+    const it = items.get(at)
+    const next = it && !it.deleted ? it.sameAs : null
+    const to = next ? items.get(next) : undefined
+    if (!to || to.deleted) return at
+    const loop = path.indexOf(to.id)
+    if (loop >= 0) return path.slice(loop).sort()[0]!
+    path.push(to.id)
+  }
+}
+
+/** The record for a typed name, following merges. */
+export const findShopItem = (items: ShopItems, name: string): ShopItem | undefined => items.get(mainItemId(items, shopItemId(name)))
+
+/** The items merged into this one. */
+export const mergedInto = (items: ShopItems, id: string): ShopItem[] =>
+  [...items.values()].filter((it) => !it.deleted && it.sameAs === id && it.id !== id)
+
+/** Ends a merge: the name is an item of its own again. What was at home stays with the other. */
+export const separate = (it: ShopItem): ShopDraft => ({ ...it, sameAs: null })
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
@@ -83,6 +114,9 @@ export function parseShopInput(text: string): ShopInput {
   return { title, quantity, aisle }
 }
 
+/** As typed, or the item's own name if what's typed was merged into it. */
+const titleFor = (typed: string, known: ShopItem | undefined) => (known && known.id !== shopItemId(typed) ? known.title : typed)
+
 /** The preview line while typing: "🛒 Milk · 2 · Dairy". */
 export function describeShopInput(text: string, existing?: ShopItem): string {
   const p = parseShopInput(text)
@@ -90,7 +124,7 @@ export function describeShopInput(text: string, existing?: ShopItem): string {
   const known = existing && !existing.deleted ? existing : undefined
   const qty = p.quantity ?? known?.quantity ?? ''
   const aisle = p.aisle ?? known?.aisle ?? ''
-  return ['🛒 ' + p.title, qty, aisle].filter(Boolean).join(' · ')
+  return ['🛒 ' + titleFor(p.title, known), qty, aisle].filter(Boolean).join(' · ')
 }
 
 /** Something the planned meals need, in total: see `mealNeeds` in meals.ts. `id` = its shopping item. */
@@ -129,7 +163,7 @@ export interface ShopView {
   toBuy: number
 }
 
-const newItem = (id: string, title: string, now: number): ShopItem => ({
+export const newShopItem = (id: string, title: string, now: number): ShopItem => ({
   type: 'shopItem',
   id,
   updatedAt: 0,
@@ -148,18 +182,22 @@ const newItem = (id: string, title: string, now: number): ShopItem => ({
   stock: null,
   pack: '',
   buying: null,
+  sizes: null,
+  sameAs: null,
 })
 
 /** The line for an item and / or a need; null when there's nothing to buy. */
 export function shopRow(record: ShopItem | undefined, need: Ingredient | undefined): ShopRow | null {
   const known = record && !record.deleted ? record : undefined
   if (!known && !need) return null
-  const missing = need ? takeQuantity(known?.stock ?? null, need.quantity).missing : null
-  const item = known ?? { ...newItem(need!.id, need!.title, 0), aisle: need!.aisle }
-  if (!item.onList && !item.inCart && missing === null) return null
+  const short = need ? takeQuantity(known?.stock ?? null, need.quantity, known?.sizes).missing : null
+  const item = known ?? { ...newShopItem(need!.id, need!.title, 0), aisle: need!.aisle }
+  if (!item.onList && !item.inCart && short === null) return null
+  const pack = item.pack ?? ''
+  const missing = short && inBuyUnit(short, item.sizes, pack)
   const amount = item.inCart
     ? (item.buying ?? item.quantity)
-    : addQuantities([item.onList ? item.quantity : '', missing === null ? '' : roundToPack(missing, item.pack ?? '')])
+    : addQuantities([item.onList ? inBuyUnit(item.quantity, item.sizes, pack) : '', missing === null ? '' : roundToPack(missing, pack, item.sizes)])
   return { id: item.id, title: item.title, item: item.aisle || !need?.aisle ? item : { ...item, aisle: need.aisle }, amount, missing }
 }
 
@@ -208,7 +246,7 @@ export function suggestShopItems(items: Iterable<ShopItem>, text: string, limit 
   if (!q) return []
   const scored: [number, ShopItem][] = []
   for (const it of items) {
-    if (it.deleted || it.onList) continue
+    if (it.deleted || it.onList || it.sameAs) continue
     const n = normalizeShopName(it.title)
     if (n === q) continue // typing it in full adds it anyway
     const rank = n.startsWith(q) ? 0 : n.split(' ').some((w) => w.startsWith(q)) ? 1 : -1
@@ -231,13 +269,13 @@ export interface AddResult {
 /**
  * Puts typed text on the list. A known item comes back with its aisle, quantity and note; one
  * already on the list isn't duplicated (only a typed quantity / aisle updates it).
- * `existing` is the record with id `shopItemId(title)`, if any.
+ * `existing` is the record for that name, if any (`findShopItem`).
  */
 export function addToShopList(text: string, existing: ShopItem | undefined, now: number): AddResult {
   const p = parseShopInput(text)
-  const id = shopItemId(p.title)
-  if (!p.title) return { draft: null, already: false, id }
   const known = existing && !existing.deleted ? existing : undefined
+  const id = known?.id ?? shopItemId(p.title)
+  if (!p.title) return { draft: null, already: false, id }
   if (known?.onList) {
     const changed = (p.quantity !== null && p.quantity !== known.quantity) || (p.aisle !== null && p.aisle !== known.aisle)
     const draft = changed ? { ...known, quantity: p.quantity ?? known.quantity, aisle: p.aisle ?? known.aisle } : null
@@ -247,7 +285,8 @@ export function addToShopList(text: string, existing: ShopItem | undefined, now:
     return {
       draft: {
         ...known,
-        title: p.title,
+        title: titleFor(p.title, known),
+        sameAs: null,
         quantity: p.quantity ?? known.quantity,
         aisle: p.aisle ?? known.aisle,
         onList: true,
@@ -260,7 +299,7 @@ export function addToShopList(text: string, existing: ShopItem | undefined, now:
       id,
     }
   return {
-    draft: { ...newItem(id, p.title, now), quantity: p.quantity ?? '', aisle: p.aisle ?? '', onList: true },
+    draft: { ...newShopItem(id, p.title, now), quantity: p.quantity ?? '', aisle: p.aisle ?? '', onList: true },
     already: false,
     id,
   }
@@ -276,7 +315,7 @@ export const removeFromShopList = (it: ShopItem): ShopDraft => ({ ...it, onList:
 /** Off the list because it's there already: what the meals miss is added to what's at home. */
 export const haveAtHome = (r: ShopRow): ShopDraft => ({
   ...removeFromShopList(r.item),
-  stock: r.missing === null ? (r.item.stock ?? null) : restock(r.item.stock ?? null, r.missing),
+  stock: r.missing === null ? (r.item.stock ?? null) : restock(r.item.stock ?? null, r.missing, r.item.sizes),
 })
 
 /** Bought: off the list, counted for suggestions, and at home if a recipe uses it (or it's kept there already). */
@@ -285,7 +324,7 @@ export function checkOut(it: ShopItem, ingredients: ReadonlySet<string>): ShopDr
   return {
     ...removeFromShopList(it),
     timesBought: it.timesBought + 1,
-    stock: keep ? restock(it.stock ?? null, it.buying ?? it.quantity) : null,
+    stock: keep ? restock(it.stock ?? null, it.buying ?? it.quantity, it.sizes) : null,
   }
 }
 
@@ -326,9 +365,9 @@ export function homeView(items: Iterable<ShopItem>): Aisle<ShopItem>[] {
 export function addToHome(text: string, existing: ShopItem | undefined, now: number): ShopDraft | null {
   const p = parseShopInput(text)
   if (!p.title) return null
-  const known = existing && !existing.deleted ? existing : newItem(shopItemId(p.title), p.title, now)
+  const known = existing && !existing.deleted ? existing : newShopItem(shopItemId(p.title), p.title, now)
   const had = known.stock ?? null
-  return { ...known, aisle: p.aisle ?? known.aisle, stock: p.quantity === null && had !== null ? had : restock(had, p.quantity ?? '') }
+  return { ...known, aisle: p.aisle ?? known.aisle, stock: p.quantity === null && had !== null ? had : restock(had, p.quantity ?? '', known.sizes) }
 }
 
 /** Corrects the amount at home ("" = some); null = gone, finished or thrown away. */
@@ -338,20 +377,27 @@ export const setPack = (it: ShopItem, pack: string): ShopDraft => ({ ...it, pack
 
 /**
  * Renaming changes the id (the id is the name). Writes the item under its new name and tombstones
- * the old record; renaming onto a known item merges the two. `target` = record at the new id.
+ * the old record; renaming onto a known item merges the two, and what was merged into it follows.
  */
-export function renameShopItem(it: ShopItem, title: string, target: ShopItem | undefined): ShopDraft[] {
+export function renameShopItem(it: ShopItem, title: string, items: ShopItems): ShopDraft[] {
   const name = capitalize(title.replace(/\s+/g, ' ').trim()).slice(0, SHOP_TITLE_MAX)
   if (!name) return []
-  const id = shopItemId(name)
+  let id = shopItemId(name)
   if (id === it.id) return name === it.title ? [] : [{ ...it, title: name }]
-  const gone: ShopDraft = { ...it, deleted: true }
+  // a name merged into another item means that one, unless that's the item being renamed
+  const main = mainItemId(items, id)
+  if (main !== it.id) id = main
+  const follow = mergedInto(items, it.id).filter((x) => x.id !== id).map((x): ShopDraft => ({ ...x, sameAs: id }))
+  const gone = [{ ...it, deleted: true }, ...follow]
+  const target = items.get(id)
   const t = target && !target.deleted ? target : undefined
-  if (!t) return [{ ...it, id, title: name }, gone]
+  if (!t) return [{ ...it, id, title: name }, ...gone]
   const fromIt = it.onList || !t.onList
   const merged: ShopDraft = {
     ...t,
-    title: name,
+    title: titleFor(name, t),
+    sameAs: null,
+    sizes: it.sizes ?? t.sizes ?? null,
     quantity: it.quantity || t.quantity,
     aisle: it.aisle || t.aisle,
     note: it.note || t.note,
@@ -365,5 +411,5 @@ export function renameShopItem(it: ShopItem, title: string, target: ShopItem | u
     addedAt: fromIt ? it.addedAt : t.addedAt,
     createdAt: Math.min(it.createdAt, t.createdAt),
   }
-  return [merged, gone]
+  return [merged, ...gone]
 }

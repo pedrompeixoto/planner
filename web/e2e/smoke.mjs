@@ -278,7 +278,7 @@ for (const t of ['2 milk #dairy', 'bananas #produce', 'bread']) {
 }
 await keys('Escape')
 const shopTitles = () => texts('.srow .title')
-check('shop groups by aisle', (await texts('.shop .section')).join('|') === 'Dairy|Produce|Other', (await texts('.shop .section')).join('|'))
+check('shop groups by aisle', (await texts('.shop .section')).join('|') === 'Dairy|Produce|OtherOrganize with AI', (await texts('.shop .section')).join('|'))
 check('quantity shown', (await page.textContent('.srow:has-text("Milk") .shop-qty')) === '2')
 await keys('g', 'g', 'x')
 check('x puts it in the cart, cursor stays', (await texts('.srow.done .title')).join() === 'Milk' && (await page.textContent('.srow.cursor .title')) === 'Bananas')
@@ -456,6 +456,107 @@ await page.waitForSelector('.app')
 await keys('2')
 await page.waitForTimeout(100)
 check('persisted after reload', (await page.$$('.trow')).length === 3)
+
+// ---- Tidying the shopping list (a made-up sync worker answers for the AI) ---------------------
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const p = await ctx.newPage()
+  p.on('pageerror', (e) => errors.push(String(e)))
+  const asked = []
+  let reply = {}
+  let status = 200
+  await p.route('https://worker.test/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    const body = route.request().postDataJSON()
+    if (path === '/sync') return route.fulfill({ json: { cursor: 0, changes: [], more: false, serverTime: Date.now() } })
+    asked.push({ path, body })
+    await route.fulfill({ status, json: typeof reply === 'function' ? reply(body) : reply })
+  })
+  const press = async (...ks) => {
+    for (const k of ks) await p.keyboard.press(k)
+  }
+  const list = () => p.$$eval('.srow', (els) => els.map((e) => [e.querySelector('.title').textContent, e.querySelector('.shop-qty').textContent].join(' ').trim()).sort().join('|'))
+  const said = (text) => p.waitForFunction((t) => document.querySelector('.status-msg')?.textContent.includes(t), text, { timeout: 5000 }).then(() => true, () => false)
+  await p.goto(url)
+  await p.waitForSelector('.app')
+  await press('5', 'o')
+  for (const t of ['2 onion', 'milk #dairy', '3 tomato', '400 g tomatoes', '2 cups flour']) {
+    await p.keyboard.type(t)
+    await press('Enter')
+  }
+  await press('Escape')
+  await p.click('.head-link:text("Organize with AI")')
+  check('without sync it says so', await said('Set up sync first'))
+  await p.evaluate(() => {
+    localStorage.setItem('planner.serverUrl', '"https://worker.test"')
+    localStorage.setItem('planner.syncToken', '"t"')
+  })
+  await p.waitForTimeout(200)
+  await p.reload()
+  await p.waitForSelector('.srow')
+  reply = (b) => ({ aisles: b.items.map((t) => ({ Flour: 'Pantry', Xyzzy: null })[t] ?? 'Produce') })
+  await p.click('.head-link:text("Organize with AI")')
+  check('organize: one step, says how many', await said('Organized 4 items'))
+  const sections = () => p.$$eval('.shop .section', (els) => els.map((e) => e.textContent.trim()).join('|'))
+  check('organize: into aisles, and the button is gone', (await sections()) === 'Dairy|Pantry|Produce', await sections())
+  check('organize: asks only for names without an aisle', JSON.stringify(asked.at(-1).body) === JSON.stringify({ items: ['Onion', 'Tomato', 'Tomatoes', 'Flour'], aisles: ['Dairy'] }), JSON.stringify(asked.at(-1)))
+  await press('u')
+  check('organize: undone in one go', (await sections()).startsWith('Dairy|Other'), await sections())
+
+  // a second onion line can't be typed: the amount is set
+  await p.click('.srow:has(.title:text-is("Onion"))')
+  await press('q')
+  await press('ControlOrMeta+a')
+  await p.keyboard.type('2 + 500 g')
+  await press('Enter')
+  reply = (b) => {
+    const at = (t) => b.items.findIndex((x) => x.title === t)
+    const sizes = b.items.map(() => null)
+    sizes[at('Onion')] = { base: 'g', unit: '', each: { '': 125 }, pack: '' }
+    sizes[at('Tomatoes')] = { base: 'g', unit: '', each: { '': 100 }, pack: '' }
+    sizes[at('Flour')] = { base: 'g', unit: 'g', each: { cup: 125 }, pack: '1 kg' }
+    return { sizes, merge: [[at('Tomatoes'), at('Tomato')]] }
+  }
+  await p.click('.head-link:text("Review list")')
+  await p.waitForSelector('.review-panel')
+  const lines = () => p.$$eval('.review-line .check-label', (els) => els.map((e) => e.textContent.replace(/\s+/g, ' ').trim()).join('|'))
+  check('review: what it suggests', (await lines()) === 'Tomatoes (400 g) + Tomato (3) → Tomatoes 7|Onion2 + 500 g → 6|Flour2 cup → 250 g', await lines())
+  if (shots) await p.screenshot({ path: `${shots}/review.png` })
+  const before = await list()
+  await press('Escape')
+  check('review: cancel changes nothing', (await list()) === before && !(await p.$('.review-panel')))
+  await p.click('.head-link:text("Review list")')
+  await p.waitForSelector('.review-panel')
+  const onionSizes = p.locator('.review-line:has-text("Onion") input:not([type=checkbox])')
+  await onionSizes.fill('one = lots')
+  check('review: unreadable sizes block Apply', await p.locator('.review-panel .primary').isDisabled())
+  await onionSizes.fill('1 = 100 g')
+  check('review: a corrected size counts at once', (await lines()).includes('Onion2 + 500 g → 7'), await lines())
+  await p.selectOption('.review-line select', { label: 'Tomato' })
+  await p.click('.review-line:has-text("Flour") input[type=checkbox]')
+  await p.click('.review-panel .primary')
+  check('review: applies what is ticked', (await said('Applied 2 changes')) && (await list()) === 'Flour 2 cup|Milk|Onion 7|Tomato 7', await list())
+  await press('o')
+  await p.keyboard.type('2 tomatoes')
+  await press('Enter', 'Escape')
+  check('the other name means the kept item', (await list()).includes('Tomato 2') && !(await list()).includes('Tomatoes'), await list())
+  await p.hover('.srow:has(.title:text-is("Tomato"))')
+  await p.click('.srow:has(.title:text-is("Tomato")) .row-menu-btn')
+  await p.click('button:has-text("Separate Tomatoes")')
+  check('separate', await said('Tomatoes is an item of its own again'))
+  await press('o')
+  await p.keyboard.type('1 tomatoes')
+  await press('Enter', 'Escape')
+  check('separated: two items again', (await list()).includes('Tomatoes 1'), await list())
+  for (const [code, text] of [[429, 'limit is used up'], [404, 'needs updating'], [502, "didn't answer"]]) {
+    status = code
+    await press(':')
+    await p.keyboard.type('review')
+    await press('Enter')
+    check(`says why it can't: ${code}`, await said(text))
+  }
+  await ctx.close()
+}
 
 check('no console errors', errors.length === 0, errors.join(' | '))
 await browser.close()

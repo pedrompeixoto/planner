@@ -39,6 +39,7 @@ enum class MealsTab(val label: String) { PLAN("Plan"), SHOPPING("Shopping"), HOM
 /** UI-level state and actions shared by the screens. */
 class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) {
     val snackbar = SnackbarHostState()
+    val shopAi = ShopAi(this)
     private var _screen by mutableStateOf(Screen.TODAY)
     var screen: Screen
         get() = _screen
@@ -160,13 +161,13 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
 
     /** Puts typed text at home ("1 kg rice"). */
     fun addHome(text: String) {
-        val it = Shop.addToHome(text, repo.state.value.shopItems[Shop.id(Shop.parse(text).title)], repo.now()) ?: return
+        val it = Shop.addToHome(text, Shop.find(repo.state.value.shopItems, Shop.parse(text).title), repo.now()) ?: return
         repo.commit(listOf(it), "at home")
         highlight = it.id
     }
 
     /** Items your recipes use: kept at home once bought. */
-    fun ingredientIds() = Meals.items(repo.state.value.recipes.values)
+    fun ingredientIds() = repo.state.value.let { Meals.items(it.recipes.values, it.shopItems) }
 
     fun reroll(date: String, slot: String) {
         val s = repo.state.value
@@ -191,9 +192,11 @@ class AppState(val repo: Repo, val sync: SyncClient, val scope: CoroutineScope) 
     fun addShop(text: String) {
         val p = Shop.parse(text)
         if (p.title.isEmpty()) return
-        val r = Shop.add(text, repo.state.value.shopItems[Shop.id(p.title)], repo.now())
+        val known = Shop.find(repo.state.value.shopItems, p.title)
+        val r = Shop.add(text, known, repo.now())
+        val title = r.draft?.title ?: known?.title ?: p.title
         r.draft?.let { repo.commit(listOf(it), if (r.already) "quantity" else "added to the list") }
-        if (r.already) message(if (r.draft != null) "${p.title} was already on the list: updated" else "${p.title} is already on the list")
+        if (r.already) message(if (r.draft != null) "$title was already on the list: updated" else "$title is already on the list")
         highlight = r.id
     }
 

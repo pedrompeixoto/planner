@@ -24,6 +24,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 
+/** The worker answered with an error. */
+class HttpError(val code: Int, text: String) : IllegalStateException("$code $text")
+
 enum class SyncStatus { OFF, IDLE, SYNCING, ERROR }
 
 /** spec/sync-protocol.md, same rules as the web client. Never on the UI thread. */
@@ -106,12 +109,15 @@ class SyncClient(private val repo: Repo, private val onSynced: () -> Unit) {
         }
     }
 
-    private suspend fun post(url: String, body: String): String = withContext(Dispatchers.IO) {
+    /** A question for the AI in the worker ("/aisles", "/review"): it can take a while, and changes nothing. */
+    suspend fun ask(path: String, body: String): String = post(repo.prefs.serverUrl.trimEnd('/') + path, body, 90_000)
+
+    private suspend fun post(url: String, body: String, timeout: Int = 20_000): String = withContext(Dispatchers.IO) {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
             c.connectTimeout = 10_000
-            c.readTimeout = 20_000
+            c.readTimeout = timeout
             c.doOutput = true
             c.setRequestProperty("Authorization", "Bearer ${repo.prefs.token}")
             c.setRequestProperty("Content-Type", "application/json")
@@ -119,7 +125,7 @@ class SyncClient(private val repo: Repo, private val onSynced: () -> Unit) {
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code !in 200..299) throw IllegalStateException("$code ${text.take(200)}")
+            if (code !in 200..299) throw HttpError(code, text.take(200))
             text
         } finally {
             c.disconnect()

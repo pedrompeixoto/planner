@@ -150,6 +150,19 @@ export interface ShopItem extends Envelope {
   pack?: string
   /** how much went in the cart */
   buying?: string | null
+  /** what its other units are worth, so that "2 + 500 g" adds up */
+  sizes?: Sizes | null
+  /** merged into this item (its id): recipes and typed text with this name mean that one */
+  sameAs?: string | null
+}
+
+/** "1 can ≈ 400 g, 1 ≈ 100 g, bought in cans" */
+export interface Sizes {
+  /** what it's bought in: "g", "ml", "" (pieces), "can" */
+  unit: string
+  base: 'g' | 'ml'
+  /** how many `base` one of each other unit is ("" = a piece), or an amount in words: "a bunch" */
+  each: Record<string, number>
 }
 
 export type MealSlot = 'breakfast' | 'lunch' | 'dinner'

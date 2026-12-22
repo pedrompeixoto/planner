@@ -105,6 +105,26 @@ The server never interprets entity fields except reminders, for push. New fields
 
 About 1,440 cron runs a day, well inside the free tier.
 
+## AI for the shopping list
+
+Two endpoints with the same token. They only run when a button is pressed, store nothing and change no
+records: the apps apply the answers as normal edits. Model: Llama 3.3 70B on Workers AI (`AI` binding).
+
+| Endpoint | Request | Answer |
+|---|---|---|
+| `POST /aisles` | `{ items: string[], aisles: string[] }`: names, and the aisles in use | `{ aisles: (string \| null)[] }`, per item; null = not sure |
+| `POST /review` | `{ items: { title, amount, units, pack, size }[] }`; `units` besides g and ml (`""` = pieces), `size` = its sizes are needed | `{ sizes: ({ unit, base, each, pack } \| null)[], merge: number[][] }`; `merge` holds positions, the one to keep first |
+
+- At most 100 items per request. Only names, amounts and pack sizes are sent; never notes, meals or recipes.
+- A new aisle is one of a fixed set, named in the list's language (English, Portuguese, Spanish, French,
+  German or Italian; otherwise English).
+- The model repeats each item next to its answer. Answers next to another name are dropped, and so are
+  unknown units and sizes that aren't above zero.
+- Errors: 400 unreadable request, 401 wrong token, 429 the free daily limit is used up, 502 no usable answer,
+  503 no `AI` binding. A worker from before this feature answers 404.
+- Cost: about 4 neurons per item and press, plus 4 per item that needs sizes. The free plan has 10,000 a day
+  and gives an error past that, not a bill.
+
 ## Export / import
 
 `:export` on web writes all non-deleted records as one JSON file (`{ version: 1, records: [...] }`).

@@ -211,12 +211,13 @@ class CodecTest {
         val raw = PlannerJson.parseToJsonElement(
             """{"type":"shopItem","id":"shop:milk","updatedAt":5,"deviceId":"web-A","deleted":false,"title":"Milk","quantity":"2",
                "aisle":"Dairy","note":"","onList":true,"inCart":true,"cartedAt":4,"timesBought":3,"addedAt":2,"createdAt":1,
-               "stock":"","pack":"1 l","buying":"2"}""",
+               "stock":"","pack":"1 l","buying":"2","sizes":{"unit":"ml","base":"ml","each":{"can":330.0}},"sameAs":null}""",
         ).jsonObject
         assertTrue(Codec.isEnvelope(raw))
         val it = Codec.decode(raw) as ShopItem
         assertEquals(ShopItem(id = "shop:milk", updatedAt = 5, deviceId = "web-A", title = "Milk", quantity = "2", aisle = "Dairy",
-            inCart = true, cartedAt = 4, timesBought = 3, addedAt = 2, createdAt = 1, stock = "", pack = "1 l", buying = "2"), it)
+            inCart = true, cartedAt = 4, timesBought = 3, addedAt = 2, createdAt = 1, stock = "", pack = "1 l", buying = "2",
+            sizes = Sizes("ml", "ml", mapOf("can" to 330.0))), it)
         assertEquals(raw, Codec.encode(it))
     }
 }
