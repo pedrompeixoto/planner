@@ -328,8 +328,8 @@ for (const k of ['l', 'l', 'l', 'h', 'h']) {
 }
 check('h and l move between lanes', visited.join() === 'Lunch,Dinner,Dinner,Lunch,Breakfast', visited.join())
 await keys('c', 'c')
-const renaming = await page.$eval('.recipe-row .inline-edit', (e) => e.offsetWidth / e.parentElement.offsetWidth)
-check('the name being edited fills its row', renaming > 0.75, renaming.toFixed(2))
+const note = await page.$eval('.recipe-row:has(.inline-edit) .shop-qty', (e) => getComputedStyle(e).display)
+check('the note makes room for the name being edited', note === 'none', note)
 await keys('Control+c')
 await shot('recipes')
 await keys('6')
