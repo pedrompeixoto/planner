@@ -335,6 +335,8 @@ interface Meal extends Envelope {
 - **Generate** fills the empty meals of two weeks from a date, never before today. A recipe comes up
   at most 3 times in them and never twice on a day, less likely the more it's used; with too few
   recipes the rest stays empty. **Regenerate** also replaces random picks, not `chosen` or `cooked` ones or marks.
+- **Picking by hand** offers only the recipes whose `slots` include the meal; a recipe with no slots is
+  offered for none.
 - **Weekly run:** on `mealPlanDay` the two weeks from next Monday are filled, once per week
   (`mealPlanLast`). It runs after a sync (or at start / day change without sync), seeded with that
   Monday, so two devices pick the same meals. It starts after the first plan made by hand.

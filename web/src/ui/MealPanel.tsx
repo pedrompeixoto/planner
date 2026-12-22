@@ -45,14 +45,13 @@ export function MealPanel(props: { date: LocalDate; slot: MealSlot; pick?: boole
   let search!: HTMLInputElement
   onMount(() => search.focus())
 
-  /** recipes that suit this meal first, then the others */
+  /** only the recipes that suit this meal */
   const choices = createMemo(() => {
     const q = normalizeShopName(query())
-    const suits = (r: Recipe) => (r.slots.includes(props.slot) ? 0 : 1)
     return store
       .live('recipe')
-      .filter((r) => normalizeShopName(r.title).includes(q))
-      .sort((a, b) => suits(a) - suits(b) || a.title.localeCompare(b.title))
+      .filter((r) => r.slots.includes(props.slot) && normalizeShopName(r.title).includes(q))
+      .sort((a, b) => a.title.localeCompare(b.title))
   })
   const sources = createMemo(() => leftoverChoices(mealPlan(), props.date, props.slot, today()))
   const found = createMemo(() => sources().filter((p) => normalizeShopName(p.title).includes(normalizeShopName(query()))))
@@ -175,7 +174,7 @@ export function MealPanel(props: { date: LocalDate; slot: MealSlot; pick?: boole
         </button>
       </Show>
       <div class="recipe-choices" hidden={picking()}>
-        <For each={choices()} fallback={<p class="muted small">No recipe found. Add recipes on the Recipes screen (7).</p>}>
+        <For each={choices()} fallback={<p class="muted small">No recipe for this meal found. Add one, or tick this meal on a recipe, on the Recipes screen (7).</p>}>
           {(r) => (
             <button classList={{ suggestion: true, active: r.id === cooking()?.id }} onClick={() => choose(r)}>
               {r.title}

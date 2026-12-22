@@ -267,10 +267,10 @@ private fun MealSheet(app: AppState, date: String, slot: String, onClose: () -> 
             }
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Cook something else") }, singleLine = true)
             val q = Shop.normalize(query)
-            // recipes that suit this meal first, then the others
-            val choices = snap.recipes.values.filter { !it.deleted && q in Shop.normalize(it.title) }
-                .sortedWith(compareBy<Recipe> { slot !in it.slots }.thenBy { it.title.lowercase() })
-            if (choices.isEmpty()) Text("No recipe found. Add some under Recipes.", color = t.muted, fontSize = 13.sp)
+            // only the recipes that suit this meal
+            val choices = snap.recipes.values.filter { !it.deleted && slot in it.slots && q in Shop.normalize(it.title) }
+                .sortedBy { it.title.lowercase() }
+            if (choices.isEmpty()) Text("No recipe for this meal found. Add one, or tick this meal on a recipe, under Recipes.", color = t.muted, fontSize = 13.sp)
             choices.forEach { r ->
                 Row(
                     Modifier.fillMaxWidth().clickable {
