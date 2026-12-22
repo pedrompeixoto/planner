@@ -1,7 +1,7 @@
-// Your recipes, by meal and name. The meal plan picks from them at random.
+// Your recipes, in a lane per meal, by name. The meal plan picks from them at random.
 
 import { MEAL_SLOTS, uuidv7, type Recipe } from '@planner/shared'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, Show } from 'solid-js'
 import { store } from '../core/app'
 import { today } from '../core/clock'
 import { setting } from '../core/settings'
@@ -93,10 +93,26 @@ export function Recipes() {
     details: () => cur() && open(cur()!.r),
     remove: (count) => void remove(rows().slice(cursor(), cursor() + count)),
   }
-  useScreenKeys('recipes', api)
+  /** To the lane `by` away, on the same row or its last one. */
+  const moveLane = (by: number) => {
+    const from = groups().findIndex((g) => g.rows.some((x) => x.key === cur()?.key))
+    if (from < 0) return
+    const row = groups()[from]!.rows.findIndex((x) => x.key === cur()!.key)
+    const to = groups()[Math.max(0, Math.min(groups().length - 1, from + by))]!.rows
+    setCursorId(to[Math.min(row, to.length - 1)]!.key)
+  }
+  useScreenKeys('recipes', api, [
+    { keys: 'h', desc: 'Previous lane', group: 'Recipes', run: (c) => moveLane(-(c ?? 1)) },
+    { keys: 'l', desc: 'Next lane', group: 'Recipes', run: (c) => moveLane(c ?? 1) },
+    { keys: '<Left>', desc: 'Previous lane', run: (c) => moveLane(-(c ?? 1)) },
+    { keys: '<Right>', desc: 'Next lane', run: (c) => moveLane(c ?? 1) },
+  ])
+
+  let root!: HTMLDivElement
+  createEffect(on(cursor, () => root?.querySelector('.recipe-row.cursor')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })))
 
   return (
-    <div class="today-col shop">
+    <div class="today-col shop recipes" ref={root}>
       <header class="screen-head">
         <h1>Recipes</h1>
         <Show when={rows().length}>
@@ -121,32 +137,34 @@ export function Recipes() {
           and 10 for lunch and dinner fill a whole plan.
         </div>
       </Show>
-      <For each={groups()}>
-        {(g) => (
-          <>
-            <h3 class="section">{g.name}</h3>
-            <For each={g.rows}>
-              {({ key, r }) => (
-                <div class="irow srow recipe-row" classList={{ cursor: cur()?.key === key }} onClick={() => setCursorId(key)} onDblClick={() => open(r)}>
-                  <Show when={editor()?.key === key} fallback={<span class="title">{r.title}</span>}>
-                    <InlineEdit editor={editor()!} />
-                  </Show>
-                  <span class="shop-qty">
-                    {!r.ingredients ? 'no ingredients' : planned().get(r.id) ? `planned ${planned().get(r.id)}×` : ''}
-                  </span>
-                  <RowMenu
-                    items={[
-                      { label: 'Open', hint: 'Enter', run: () => open(r) },
-                      { label: 'Delete', hint: 'dd', danger: true, run: () => void remove([{ key, r }]) },
-                    ]}
-                    onOpen={() => setCursorId(key)}
-                  />
-                </div>
-              )}
-            </For>
-          </>
-        )}
-      </For>
+      <div class="recipe-lanes">
+        <For each={groups()}>
+          {(g) => (
+            <div class="recipe-lane">
+              <h3 class="section">{g.name}</h3>
+              <For each={g.rows}>
+                {({ key, r }) => (
+                  <div class="irow srow recipe-row" classList={{ cursor: cur()?.key === key }} onClick={() => setCursorId(key)} onDblClick={() => open(r)}>
+                    <Show when={editor()?.key === key} fallback={<span class="title">{r.title}</span>}>
+                      <InlineEdit editor={editor()!} />
+                    </Show>
+                    <span class="shop-qty">
+                      {!r.ingredients ? 'no ingredients' : planned().get(r.id) ? `planned ${planned().get(r.id)}×` : ''}
+                    </span>
+                    <RowMenu
+                      items={[
+                        { label: 'Open', hint: 'Enter', run: () => open(r) },
+                        { label: 'Delete', hint: 'dd', danger: true, run: () => void remove([{ key, r }]) },
+                      ]}
+                      onOpen={() => setCursorId(key)}
+                    />
+                  </div>
+                )}
+              </For>
+            </div>
+          )}
+        </For>
+      </div>
     </div>
   )
 }

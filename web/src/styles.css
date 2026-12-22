@@ -119,6 +119,8 @@ code {
 .app {
   display: grid;
   grid-template-rows: auto 1fr auto;
+  /* not wider than the window when the tabs don't fit, so screens scroll, not the page */
+  grid-template-columns: minmax(0, 1fr);
   height: 100%;
 }
 .nav {
@@ -1412,6 +1414,25 @@ label.check-label {
 }
 .meal-buttons {
   flex-wrap: wrap;
+}
+.today-col.recipes {
+  max-width: 980px;
+}
+/* no overflow here: it would clip the row menus */
+.recipe-lanes {
+  display: grid;
+  flex: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(220px, 1fr);
+  gap: 4px;
+  align-items: start;
+}
+.recipe-lane {
+  min-width: 0;
+}
+/* a lane is too narrow for both the note and the name being typed */
+.recipe-row:has(.inline-edit) .shop-qty {
+  display: none;
 }
 .recipe-view ul {
   margin: 0;
