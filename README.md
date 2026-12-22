@@ -44,7 +44,7 @@ with it (dates relative to today).
 
 ## Status
 
-All six phases of [PLAN.md](PLAN.md) are implemented and tested.
+All six planned phases are implemented and tested.
 
 | Check | Command | Result |
 |---|---|---|
