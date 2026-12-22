@@ -152,8 +152,13 @@ A row per day, a column per meal, from today to the end of the week after next.
 
 ## Recipes (`7`)
 
-Grouped by meal; a recipe that suits several has a row under each. Ingredients are typed one per line as
-`quantity, ingredient`.
+A lane per meal, side by side; a recipe that suits several is in each. Meals without recipes have no lane.
+Ingredients are typed one per line as `quantity, ingredient`.
+
+| Key | Action |
+|---|---|
+| `h` `l` (or `←` `→`) | Previous / next lane, on the same row or the lane's last one |
+| `j` `k` | Down / up; past the end of a lane they continue into the next / previous one |
 
 `o` adds (name, then its panel opens), `Enter` opens, `cc` renames, `dd` deletes.
 

@@ -317,6 +317,16 @@ await addRecipe('Porridge', '50 g oats\n1 banana', true)
 check('recipes by meal', (await texts('.shop .section, .recipe-row .title')).join('|') === 'Breakfast|Porridge|Lunch|Lasagne|Dinner|Lasagne', (await texts('.shop .section, .recipe-row .title')).join('|'))
 await keys('g', 'g', 'j', 'j')
 check('the cursor moves over each row', (await page.$$eval('.recipe-row', (els) => els.map((e) => e.classList.contains('cursor')).join())) === 'false,false,true')
+const lanes = await page.$$eval('.recipe-lane', (els) => els.map((e) => e.getBoundingClientRect()).map(({ left, top }) => ({ left, top })))
+check('a lane per meal, side by side', lanes.length === 3 && lanes.every((l, i) => l.top === lanes[0].top && (!i || l.left > lanes[i - 1].left)), JSON.stringify(lanes))
+const lane = () => page.$eval('.recipe-lane:has(.recipe-row.cursor) .section', (e) => e.textContent)
+const visited = []
+await keys('g', 'g')
+for (const k of ['l', 'l', 'l', 'h', 'h']) {
+  await keys(k)
+  visited.push(await lane())
+}
+check('h and l move between lanes', visited.join() === 'Lunch,Dinner,Dinner,Lunch,Breakfast', visited.join())
 await shot('recipes')
 await keys('6')
 const before6 = await texts('.meal-cell .title')
