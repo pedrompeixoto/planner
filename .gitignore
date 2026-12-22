@@ -14,3 +14,6 @@ android/.idea/
 android/*.iml
 android/keystore/
 *.jks
+# Software factory (/factory): local job state and worktrees
+/factory/
+.claude/worktrees/
