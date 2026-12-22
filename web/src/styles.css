@@ -1430,6 +1430,10 @@ label.check-label {
 .recipe-lane {
   min-width: 0;
 }
+/* a lane is too narrow for both the note and the name being typed */
+.recipe-row:has(.inline-edit) .shop-qty {
+  display: none;
+}
 .recipe-view ul {
   margin: 0;
   padding-left: 18px;

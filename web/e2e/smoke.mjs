@@ -327,6 +327,10 @@ for (const k of ['l', 'l', 'l', 'h', 'h']) {
   visited.push(await lane())
 }
 check('h and l move between lanes', visited.join() === 'Lunch,Dinner,Dinner,Lunch,Breakfast', visited.join())
+await keys('c', 'c')
+const renaming = await page.$eval('.recipe-row .inline-edit', (e) => e.offsetWidth / e.parentElement.offsetWidth)
+check('the name being edited fills its row', renaming > 0.75, renaming.toFixed(2))
+await keys('Control+c')
 await shot('recipes')
 await keys('6')
 const before6 = await texts('.meal-cell .title')
